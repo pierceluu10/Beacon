@@ -5,14 +5,17 @@ import asyncio
 import difflib
 import os
 import re
+import shutil
 import threading
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Awaitable, Callable
 
 import EventKit
 from AppKit import NSWorkspace
-from Foundation import (NSCalendar, NSCalendarUnitDay, NSCalendarUnitHour, NSCalendarUnitMinute,
-                        NSCalendarUnitMonth, NSCalendarUnitYear, NSDate)
+from Quartz import PDFDocument
+from Foundation import (NSURL, NSCalendar, NSCalendarUnitDay, NSCalendarUnitHour, NSCalendarUnitMinute,
+                        NSCalendarUnitMonth, NSCalendarUnitYear, NSDate, NSFileManager)
 
 SCRIPT_TIMEOUT_SECONDS = 30  # the first use of an app waits on macOS's Automation prompt
 ACCESS_TIMEOUT_SECONDS = 60  # time to answer macOS's Calendar or Reminders prompt
@@ -40,6 +43,15 @@ HANDLE = re.compile(r"^(\+?[\d\s().-]{6,}|[^@\s]+@[^@\s]+\.[^@\s]+)$")  # a phon
 IN_APP = "BEACON_APP"
 NEEDS_APP = ("Calendar and Reminders need the Beacon app; from a terminal they are not available. Use the browser or "
              "the screen instead.")
+# The files tool, for the whole-Mac mode only: the browser modes may not reach the disk beyond the memory folder.
+FILES = "files"
+READ_CHARACTERS = 50_000  # about 12K tokens a part, so a long PDF does not crowd the screenshots out of the prompt
+LISTED_FILES = 50
+CONVERTED = frozenset({".doc", ".docx", ".rtf", ".rtfd", ".odt", ".html", ".htm", ".webarchive", ".pages"})
+NO_TEXT = ("{name} has no text to read (a scan or a picture). Open it and read it from the screen, every page, before "
+           "saying what it says.")
+MORE_TEXT = ("\n\n(This was characters {start} to {end} of {total}. Read again with start={end} for the rest before "
+             "you say what the whole file says.)")
 DECLINED = "The user said no. Do not retry or work around it. Stop and tell the user what you left undone."
 NO_ACCESS = ("macOS has not given Beacon access to {app}. Tell the user to allow it in System Settings, Privacy and "
              "Security, {app}.")
@@ -82,6 +94,15 @@ APP_TOOLS = [
             {"level": {"type": "integer", "minimum": 0, "maximum": 100}, "app": TEXT}),
 ]
 APPS = frozenset(tool["name"] for tool in APP_TOOLS)
+FILES_TOOL = _action(FILES, ["list", "read", "move", "trash", "open"],
+                     "The user's files and folders, far faster than Finder; ~ is their home folder. list: what is in "
+                     "the folder `path`, newest first, so ~/Downloads starts with what was just downloaded. read: the "
+                     "whole text of a PDF, Word, Pages, RTF, HTML or plain-text file, in parts from character `start`. "
+                     "move: `path` into the folder `to`, or to the new name `to`. trash: each of `paths` to the Trash "
+                     "(the user can put them back). open: `path` in its usual app, or in `app` (for a folder in an "
+                     "editor: \"Cursor\", \"Visual Studio Code\").",
+                     {"path": TEXT, "paths": {"type": "array", "items": TEXT}, "to": TEXT, "app": TEXT,
+                      "start": {"type": "integer", "minimum": 0}})
 
 
 async def osascript(script: str, *arguments: str) -> str:
@@ -380,16 +401,83 @@ async def mail(arguments: dict, confirm: Confirm) -> str:
     return f"Emailed {to}."
 
 
+async def run(*command: str) -> str:
+    """Run a command (never through a shell) and return its output; a failure comes back as an AppError."""
+    process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.PIPE,
+                                                   stderr=asyncio.subprocess.PIPE)
+    out, error = await process.communicate()
+    if process.returncode:
+        raise AppError(error.decode().strip() or f"{command[0]} failed.")
+    return out.decode(errors="replace")
+
+
 async def system(arguments: dict) -> str:
     if arguments["action"] == "volume":
         level = max(0, min(100, int(arguments["level"])))
         await osascript(f"set volume output volume {level}")
         return f"Volume set to {level}."
-    process = await asyncio.create_subprocess_exec("open", "-a", str(arguments["app"]), stderr=asyncio.subprocess.PIPE)
-    _, error = await process.communicate()
-    if process.returncode:
-        raise AppError(error.decode().strip() or f"There is no app called {arguments['app']}.")
+    await run("open", "-a", str(arguments["app"]))
     return f"Opened {arguments['app']}."
+
+
+def listing(folder: Path) -> str:
+    entries = sorted((entry for entry in folder.iterdir() if not entry.name.startswith(".")),
+                     key=lambda entry: entry.stat().st_mtime, reverse=True)
+    lines = [f"{entry.name}{'/' if entry.is_dir() else ''}  "
+             f"{datetime.fromtimestamp(entry.stat().st_mtime):%Y-%m-%d %H:%M}" for entry in entries[:LISTED_FILES]]
+    if len(entries) > LISTED_FILES:
+        lines.append(f"...and {len(entries) - LISTED_FILES} older.")
+    return "\n".join(lines) or f"{folder} is empty."
+
+
+async def text_of(path: Path) -> str:
+    path.stat()  # a missing file says so, rather than PDFKit's "not a PDF"
+    if path.suffix.lower() == ".pdf":
+        document = PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(str(path)))
+        if document is None:
+            raise AppError(f"{path.name} is not a PDF that can be read.")
+        return document.string() or ""
+    if path.suffix.lower() in CONVERTED:
+        return await run("textutil", "-convert", "txt", "-stdout", str(path))
+    data = path.read_bytes()
+    if b"\0" in data[:READ_CHARACTERS]:
+        raise AppError(f"{path.name} is not a document. Open it instead.")
+    return data.decode(errors="replace")
+
+
+def trash(path: Path) -> None:
+    done, _, error = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
+        NSURL.fileURLWithPath_(str(path)), None, None)
+    if not done:
+        raise AppError(f"{path} could not go to the Trash: {error.localizedDescription()}")
+
+
+async def files(arguments: dict) -> str:
+    action, path = arguments["action"], Path(str(arguments.get("path", ""))).expanduser()
+    try:
+        if action == "list":
+            return listing(path)
+        if action == "read":
+            text, start = (await text_of(path)).strip(), int(arguments.get("start") or 0)
+            if not text:
+                return NO_TEXT.format(name=path.name)
+            end = min(start + READ_CHARACTERS, len(text))
+            return text[start:end] + (MORE_TEXT.format(start=start, end=end, total=len(text)) if end < len(text) else "")
+        if action == "move":
+            to = Path(str(arguments["to"])).expanduser()
+            target = to / path.name if to.is_dir() else to
+            if target.exists():
+                raise AppError(f"{target} already exists. Trash it first if it should be replaced.")
+            await asyncio.to_thread(shutil.move, path, target)
+            return f"Moved to {target}."
+        if action == "trash":
+            for each in arguments["paths"]:
+                trash(Path(str(each)).expanduser())
+            return f"Moved {len(arguments['paths'])} to the Trash."
+        await run("open", *(["-a", str(arguments["app"])] if arguments.get("app") else []), str(path))
+        return f"Opened {path}."
+    except OSError as error:  # a missing file, a folder that is not one, no permission
+        raise AppError(f"{error.strerror}: {error.filename}") from None
 
 
 async def use(tool: str, arguments: dict, confirm: Confirm) -> str:
@@ -401,7 +489,7 @@ async def use(tool: str, arguments: dict, confirm: Confirm) -> str:
             return await asyncio.to_thread(calendar if tool == "calendar" else reminders, arguments)
         if tool in ("messages", "mail"):
             return await (messages if tool == "messages" else mail)(arguments, confirm)
-        return await {"notes": notes, "music": music, "system": system}[tool](arguments)
+        return await {"notes": notes, "music": music, "system": system, FILES: files}[tool](arguments)
     except AppError as error:
         return f"Error: {error}"
     except (KeyError, TypeError, ValueError) as error:  # a malformed call

@@ -1,5 +1,9 @@
 """The app tools without touching the real apps: AppleScript and the running-app list are faked."""
 import asyncio
+import os
+import re
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -150,3 +154,83 @@ def test_every_app_tool_names_its_actions_and_none_deletes() -> None:
     for tool in apps.APP_TOOLS:
         actions = tool["input_schema"]["properties"]["action"]["enum"]
         assert actions and not {"delete", "remove"} & set(actions), tool
+
+
+def files(arguments: dict) -> str:
+    return asyncio.run(apps.use(apps.FILES, arguments, answering(True, [])))
+
+
+def test_a_long_pdf_is_read_whole_in_parts_and_each_part_says_where_the_rest_starts(tmp_path: Path) -> None:
+    """The PDF read through screenshots stopped a third of the way in; the text layer has all of it."""
+    lines = [f"Line {number} of the lab spec." for number in range(3000)]
+    (tmp_path / "spec.txt").write_text("\n".join(lines))
+    with (tmp_path / "spec.pdf").open("wb") as pdf:
+        subprocess.run(["/usr/sbin/cupsfilter", str(tmp_path / "spec.txt")], stdout=pdf, stderr=subprocess.DEVNULL,
+                       check=True)
+    read, start = "", 0
+    while True:
+        part = files({"action": "read", "path": str(tmp_path / "spec.pdf"), "start": start})
+        found = re.search(r"Read again with start=(\d+)", part)
+        read += part.split("\n\n(This was characters")[0]
+        if not found:
+            break
+        start = int(found.group(1))
+    print(len(read), start)
+    assert start, "a 3000-line PDF fit in one part, so this test no longer checks the parts"
+    assert all(line in read for line in lines), [line for line in lines if line not in read][:5]
+
+
+def test_a_folder_lists_newest_first_so_downloads_starts_with_the_latest(tmp_path: Path) -> None:
+    for age, name in enumerate(["lab5.zip", "notes.pdf", "old"]):
+        (tmp_path / name).mkdir() if name == "old" else (tmp_path / name).write_text(name)
+        os.utime(tmp_path / name, (1_700_000_000 - age * 60, 1_700_000_000 - age * 60))
+    (tmp_path / ".DS_Store").write_text("")
+    listed = files({"action": "list", "path": str(tmp_path)}).splitlines()
+    print(listed)
+    assert [line.split("  ")[0] for line in listed] == ["lab5.zip", "notes.pdf", "old/"], listed
+
+
+def test_moving_into_a_folder_keeps_the_name_and_never_overwrites(tmp_path: Path) -> None:
+    (tmp_path / "lab5").mkdir()
+    (tmp_path / "lab5" / "main.c").write_text("kept")
+    (tmp_path / "main.c").write_text("new")
+    (tmp_path / "Makefile").write_text("all:")
+    said = files({"action": "move", "path": str(tmp_path / "Makefile"), "to": str(tmp_path / "lab5")})
+    assert said == f"Moved to {tmp_path / 'lab5' / 'Makefile'}." and (tmp_path / "lab5" / "Makefile").exists(), said
+    said = files({"action": "move", "path": str(tmp_path / "main.c"), "to": str(tmp_path / "lab5")})
+    assert said.startswith("Error:") and "already exists" in said, said
+    assert (tmp_path / "lab5" / "main.c").read_text() == "kept" and (tmp_path / "main.c").exists()
+
+
+def test_every_path_in_one_trash_call_goes_without_asking_again(monkeypatch: pytest.MonkeyPatch,
+                                                                tmp_path: Path) -> None:
+    """Asking again for the second of two files the user named made trashing slow and repetitive."""
+    trashed, asked = [], []
+    monkeypatch.setattr(apps, "trash", trashed.append)  # the real one would fill the user's Trash
+    said = asyncio.run(apps.use(apps.FILES, {"action": "trash", "paths": ["~/a.zip", str(tmp_path / "b")]},
+                                answering(True, asked)))
+    assert trashed == [Path.home() / "a.zip", tmp_path / "b"] and asked == [], (trashed, asked)
+    assert said == "Moved 2 to the Trash.", said
+
+
+def test_a_folder_opens_in_the_app_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = []
+
+    async def run(*command: str) -> str:
+        ran.append(command)
+        return ""
+
+    monkeypatch.setattr(apps, "run", run)
+    said = files({"action": "open", "path": "~/ece244/lab5", "app": "Cursor"})
+    assert ran == [("open", "-a", "Cursor", str(Path.home() / "ece244" / "lab5"))] and "Opened" in said, ran
+
+
+def test_a_missing_file_comes_back_as_an_error_to_work_around(tmp_path: Path) -> None:
+    said = files({"action": "read", "path": str(tmp_path / "gone.pdf")})
+    assert said == f"Error: No such file or directory: {tmp_path / 'gone.pdf'}", said
+
+
+def test_only_the_whole_mac_mode_reaches_the_disk() -> None:
+    """The browser modes keep uploads to the memory folder; a page's text must not be able to make them read files."""
+    import mac
+    assert apps.FILES not in apps.APPS and apps.FILES_TOOL in mac.TOOLS and apps.FILES_TOOL not in apps.APP_TOOLS

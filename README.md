@@ -28,6 +28,8 @@ Beacon: "Got it, Saturday."
 - **Any app, real input**: screenshots plus the real mouse and keyboard, or a Chrome window it drives directly.
 - **Your apps directly**: Calendar, Reminders, Notes, Music or Spotify, Messages, Mail and volume in a second or
   less, no clicking. Texts and emails are read back for a spoken yes before they go.
+- **Files without Finder** (Whole Mac): finds what you just downloaded, moves it, trashes it, opens a folder in
+  your editor, and reads whole PDFs and documents.
 - **Answers out loud at once** in the same voice, then gets to work.
 - **Talk over it**: ask, redirect or stop mid-task; it listens while it works and while it speaks.
 - **Spoken yes before anything irreversible** in the browser modes, checked in code against the real page.
@@ -141,7 +143,7 @@ trusting the model:
 | `mouth.py` | Speech out: the ElevenLabs voice through Beacon's server, or macOS `say` if that fails. |
 | `side.py` | The fast model behind the greeting and the quick replies mid-task. |
 | `memory.py` | Turns your notes and memory files into the first message of a conversation. |
-| `apps.py` | Calendar, Reminders, Notes, Music, Messages, Mail and volume without the screen; texts and emails wait for a spoken yes. |
+| `apps.py` | Calendar, Reminders, Notes, Music, Messages, Mail, volume and (in Whole Mac) files, without the screen; texts and emails wait for a spoken yes. |
 | `timing.py` | Records how long each step of a command takes to `~/.beacon/trace.jsonl`; `uv run python timing.py` sums it up. |
 | `agent.py` | Claude driving Chrome through the Playwright MCP server. |
 | `gate.py` | The rules for what needs a spoken yes and what is refused. |
