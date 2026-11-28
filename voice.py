@@ -148,7 +148,7 @@ class Ears:
         self._quiet.set()
         self._voice = asyncio.Lock()  # one spoken line at a time
         self._speech: asyncio.Task | None = None  # the line being spoken, which the push-to-talk key cuts off
-        self._later: set[asyncio.Task] = set()  # lines queued by say_later
+        self._later: set[asyncio.Task] = set()
         self._talking = False
         self._spoken = ""  # the line being spoken, to tell its echo from the user
         self._barged: Heard | None = None  # a barge-in nobody was listening for yet, kept for the next hear
@@ -379,7 +379,6 @@ class Ears:
         task.add_done_callback(self._later.discard)
 
     def chime(self) -> None:
-        """The cue that Beacon heard its name alone and is listening for the command."""
         task = asyncio.ensure_future(chime())
         self._later.add(task)
         task.add_done_callback(self._later.discard)

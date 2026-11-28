@@ -126,7 +126,6 @@ class Mac:
             await asyncio.sleep(CLICK_GAP_SECONDS)
 
     async def act(self, name: str, arguments: dict) -> list[dict]:
-        """Carry out one member of the computer toolset and return the content of its tool result."""
         point = arguments.get("coordinate") or _pointer()
         flags = _flags(arguments.get("text")) if name in CLICKS or name in ("left_click_drag", "scroll") else 0
         if name == "screenshot":

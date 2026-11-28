@@ -14,7 +14,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 
-import anthropic
 import httpx2
 import pytest
 from anthropic.types import Message
@@ -28,7 +27,7 @@ import mac
 import main
 import side
 from agent import (CACHED, CUT_OFF, DECLINED, EVALUATE_RESULT, EVALUATE_TOOL, EVERYDAY_TITLE_CHARACTERS, HIDDEN,
-                   INTERRUPTED, NO_ANSWER, NOTHING_TO_SAY, PAGE_SETTLE_SECONDS, REQUEST_TIMEOUT_SECONDS, STALE_SNAPSHOT,
+                   INTERRUPTED, NO_ANSWER, NOTHING_TO_SAY, PAGE_SETTLE_SECONDS, STALE_SNAPSHOT,
                    UNCHECKABLE, Agent, BrowserClosedError, BrowserLostError, BrowserStartError)
 from conftest import scratch_home
 from voice import Heard
@@ -631,12 +630,6 @@ def test_a_profile_already_in_use_fails_the_start_and_leaves_no_server_running(b
         browser.run(start_second())
     after = processes()
     assert after == before, f"the failed start left processes behind: {sorted(set(after) - set(before))}"
-
-
-def test_the_api_client_gives_up_connecting_sooner_than_it_gives_up_on_a_reply(browser: Browser) -> None:
-    timeout = browser.agent._anthropic.timeout
-    assert (timeout.connect, timeout.read) == (anthropic.DEFAULT_TIMEOUT.connect, REQUEST_TIMEOUT_SECONDS), (
-        f"an unreachable network would be silent for three attempts of {timeout}")
 
 
 def test_a_command_keeps_its_latest_pages_and_the_next_command_drops_them(

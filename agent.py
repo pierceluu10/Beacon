@@ -246,7 +246,6 @@ class Agent(Conversation):
         return MEDIA_PLAYING_RESULT in await self._call(EVALUATE_TOOL, {"function": MEDIA_PLAYING_JS})
 
     async def view(self) -> list[dict]:
-        """What the task sees now: the newest page snapshot."""
         return [{"type": "text", "text": self._pages[-1]["text"]}] if self._pages else []
 
     async def run(self, command: str) -> str:
