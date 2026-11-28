@@ -18,7 +18,7 @@ from memory import Memory
 from timing import span
 
 TOOLSET = "computer"
-TOOLS = [{"type": "computer_toolset_20260801"}, ASK_TOOL, *apps.APP_TOOLS]
+TOOLS = [{"type": "computer_toolset_20260801"}, ASK_TOOL, *apps.APP_TOOLS, apps.FILES_TOOL]
 MAX_STEPS = 60
 KEPT_SCREENS = 10  # older ones turn stale, keeping a prompt under Haiku's 100K-token line
 # Without the second sentence, Haiku read its own earlier description as made up and went to look again.
@@ -27,7 +27,7 @@ SCREEN_NOW = "The screen right now:"
 GLANCE = "glance.png"  # the capture for a quick reply, kept apart from the task's own
 OK = "OK"
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
-MAX_WAIT_SECONDS = 30
+MAX_WAIT_SECONDS = 1  # every step already settles; the model asked for 2-3 s each step, so it waits again if needed
 CLICK_GAP_SECONDS = 0.02  # between the events of one click, drag or key press, so apps register them in order
 SETTLE_SECONDS = 0.4  # the screen needs a moment to react before the next action or screenshot
 TYPE_CHUNK_CHARACTERS = 20  # the most characters one keyboard event carries reliably
@@ -280,7 +280,7 @@ class MacAgent(Conversation):
             if call.name == ASK_TOOL["name"]:
                 answer = await self._ask(str(call.input.get("question", "")))
                 result["content"] = f"The user said: {answer}" if answer else NO_ANSWER
-            elif call.name in apps.APPS:
+            elif call.name in apps.APPS or call.name == apps.FILES:
                 with span("app", tool=call.name):
                     result["content"] = await apps.use(call.name, call.input, self._confirm)
             else:
