@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 
+import anthropic
 import httpx2
 import pytest
 from anthropic.types import Message
