@@ -25,7 +25,7 @@ struct Status: Decodable, Equatable {
 }
 
 let barPoints: CGFloat = 22  // the menu bar's usable height
-let markPoints: CGFloat = 18  // mark.png is cropped to its ink at 2x this height
+let markPoints: CGFloat = 18  // mark.png is cropped to its ink, drawn large enough for the 56 pt onboarding mark
 let glyphPoints: CGFloat = 13
 let glyphGap: CGFloat = 3
 let dimmed: CGFloat = 0.35
