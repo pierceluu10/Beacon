@@ -8,12 +8,6 @@
   <img src="https://img.shields.io/badge/macOS-Apple%20silicon-lightgrey" alt="macOS on Apple silicon">
   <img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12">
 </p>
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#configuration">Configuration</a> ·
-  <a href="#security">Security</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
-</p>
 
 Beacon is a voice computer-use agent for macOS. Hold a key or say "Hey Beacon", say what you want, and it works
 on your screen with the real mouse and keyboard, in any app. Talk to it while it works: ask what it sees, change
@@ -103,6 +97,9 @@ Optional, in `~/.beacon/config.toml`:
 
 | Key | Meaning |
 |---|---|
+| `agent_name` | The name it answers to (default `Beacon`). |
+| `wake_aliases` | Other spellings the speech recogniser hears for that name, like `["Bacon"]`. |
+| `blocked_hosts` | Sites it may never open, like `["bank.example.com"]`; subdomains count too. |
 | `extension_token` | For **My Chrome** (above). |
 
 ## Security
@@ -144,6 +141,8 @@ trusting the model:
 | `mouth.py` | Speech out: the ElevenLabs voice through Beacon's server, or macOS `say` if that fails. |
 | `side.py` | The fast model behind the greeting and the quick replies mid-task. |
 | `memory.py` | Turns your notes and memory files into the first message of a conversation. |
+| `apps.py` | Calendar, Reminders, Notes, Music, Messages, Mail and volume without the screen; texts and emails wait for a spoken yes. |
+| `timing.py` | Records how long each step of a command takes to `~/.beacon/trace.jsonl`; `uv run python timing.py` sums it up. |
 | `agent.py` | Claude driving Chrome through the Playwright MCP server. |
 | `gate.py` | The rules for what needs a spoken yes and what is refused. |
 | `inspect.js` | Runs in the page to describe the element a click or key press would hit, so the gate judges the real DOM, not the model's description. |
@@ -155,9 +154,7 @@ trusting the model:
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the dev setup, the test suite
-and what a good pull request looks like. Anything that touches [`gate.py`](gate.py) or [`inspect.js`](inspect.js)
-needs a test that shows the action it now asks about or refuses.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
