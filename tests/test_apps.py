@@ -7,12 +7,20 @@ import pytest
 import apps
 
 
-PEOPLE = [("iMessage;-;+15550100", "Mom Luu", "+15550100"),
-          ("iMessage;-;+15550111", "Katelyn Smith", "+15550111"),
-          ("SMS;-;+15550111", "Katelyn Smith", "+15550111"),  # the same person over SMS counts once
-          ("iMessage;-;+15550122", "John Park", "+15550122"),
-          ("iMessage;-;+15550133", "Jon Reyes", "+15550133"),
-          ("iMessage;-;+16135550144", "", "+16135550144")]
+def chat(conversation: str, *members: tuple[str, str], group: str = "") -> str:
+    """One line of MESSAGES_PEOPLE's output."""
+    return "\t".join([conversation, group, *("".join(f"{item}|" for item in column) for column in zip(*members))])
+
+
+PEOPLE = [chat("iMessage;-;+15550100", ("Mom Luu", "+15550100")),
+          chat("iMessage;-;+15550111", ("Katelyn Smith", "+15550111")),
+          chat("SMS;-;+15550111", ("Katelyn Smith", "+15550111")),  # the same person over SMS counts once
+          chat("iMessage;-;+15550122", ("John Park", "+15550122")),
+          chat("iMessage;-;+15550133", ("Jon Reyes", "+15550133")),
+          chat("iMessage;-;+16135550144", ("+16135550144", "+16135550144")),
+          chat("iMessage;+;chat1", ("Katelyn Smith", "+15550111"), ("Sam Lee", "+15550155")),
+          chat("iMessage;+;chat2", ("Mom Luu", "+15550100"), ("Sam Lee", "+15550155"), ("John Park", "+15550122"),
+               group="Family Dinner")]
 
 
 @pytest.fixture
@@ -22,7 +30,7 @@ def scripts(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
 
     async def osascript(script: str, *arguments: str) -> str:
         ran.append((script, *arguments))
-        return "\n".join("\t".join(person) for person in PEOPLE) if script == apps.MESSAGES_PEOPLE else ""
+        return "\n".join(PEOPLE) + "\n" if script == apps.MESSAGES_PEOPLE else ""
 
     monkeypatch.setattr(apps, "osascript", osascript)
     return ran
@@ -65,6 +73,20 @@ def test_two_people_who_sound_alike_are_asked_about_rather_than_guessed(scripts:
     assert asked == [] and scripts[-1][0] == apps.MESSAGES_PEOPLE, (asked, scripts)
 
 
+@pytest.mark.parametrize("spoken, asked, conversation", [
+    ("family diner", "Text Family Dinner saying: hi?", "iMessage;+;chat2"),
+    ("Sam and Kaitlan", "Text Katelyn Smith and Sam Lee saying: hi?", "iMessage;+;chat1"),
+    ("caitlin, sam", "Text Katelyn Smith and Sam Lee saying: hi?", "iMessage;+;chat1"),
+])
+def test_a_group_is_found_by_its_name_or_by_exactly_the_people_in_it(scripts: list, spoken: str, asked: str,
+                                                                     conversation: str) -> None:
+    questions = []
+    said = asyncio.run(apps.use("messages", {"action": "send", "to": spoken, "text": "hi"}, answering(True, questions)))
+    print(spoken, questions, said)
+    assert questions == [asked], questions
+    assert scripts[-1] == (apps.MESSAGES_TO_CHAT, conversation, "hi"), scripts
+
+
 def test_a_number_said_another_way_finds_the_conversation_it_already_has(scripts: list) -> None:
     asked = []
     asyncio.run(apps.use("messages", {"action": "send", "to": "613-555-0144", "text": "hi"}, answering(True, asked)))
@@ -86,7 +108,8 @@ def test_an_email_address_is_used_as_given_and_the_mail_waits_for_a_yes(scripts:
 
 def test_a_name_with_no_conversation_asks_for_a_number_rather_than_guessing(scripts: list) -> None:
     said = asyncio.run(apps.use("messages", {"action": "send", "to": "Zed", "text": "hi"}, answering(True, [])))
-    assert said == "Error: No conversation with 'Zed' in Messages. Ask the user for their number.", said
+    assert said.startswith("Error: No conversation with 'Zed' in Messages.") and "open on the screen" in said, said
+    assert "ask the user for their number" in said and scripts[-1][0] == apps.MESSAGES_PEOPLE, scripts
 
 
 @pytest.mark.parametrize("spotify, script", [(True, 'tell application "Spotify" to pause'),

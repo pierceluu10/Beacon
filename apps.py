@@ -72,8 +72,9 @@ APP_TOOLS = [
     _action("music", ["play", "pause", "next", "previous", "now_playing"],
             "Controls Spotify when it is open, otherwise Apple Music. play with `query` plays a matching playlist or song "
             "from the Apple Music library; for anything else on Spotify, use the browser.", {"query": TEXT}),
-    _action("messages", ["send"], "Send an iMessage into the user's conversation with someone. `to` is their name as "
-            "Messages shows it, a phone number or an email address.",
+    _action("messages", ["send"], "Send an iMessage into the user's conversation with someone or a group. `to` is a "
+            "name as Messages shows it, a group's name, the people in a group (\"Sam and Kaitlan\"), a phone number or "
+            "an email address.",
             {"to": TEXT, "text": TEXT}, ("to", "text")),
     _action("mail", ["send"], "Send an email from Apple Mail. `to` is a contact's name or an email address.",
             {"to": TEXT, "subject": TEXT, "body": TEXT}, ("to", "subject", "body")),
@@ -225,20 +226,30 @@ tell application "Contacts"
   return value of first email of item 1 of matches
 end tell
 end run'''
-# Every one-to-one conversation as "chat id<TAB>name<TAB>handle" lines. Messages already knows the names, so this needs
-# no Contacts permission and texts the number the user already texts them on.
+# Every conversation as "chat id<TAB>group name<TAB>member names<TAB>member handles", the lists ending each item in "|".
+# Messages already knows the names, so this needs no Contacts permission and texts the number the user already uses.
 MESSAGES_PEOPLE = '''tell application "Messages"
   set found to ""
   repeat with conversation in chats
-    if (count of participants of conversation) is 1 then
-      set person to item 1 of participants of conversation
+    set members to ""
+    set handles to ""
+    repeat with person in participants of conversation
       set label to ""
       try
         set label to full name of person
       end try
-      if label is missing value then set label to ""
-      set found to found & (id of conversation) & tab & label & tab & (handle of person) & linefeed
+      if label is missing value or label is "" then set label to handle of person
+      set members to members & label & "|"
+      set handles to handles & (handle of person) & "|"
+    end repeat
+    set chatName to ""
+    if (count of participants of conversation) > 1 then
+      try
+        set chatName to name of conversation
+      end try
+      if chatName is missing value then set chatName to ""
     end if
+    set found to found & (id of conversation) & tab & chatName & tab & members & tab & handles & linefeed
   end repeat
 end tell
 return found'''
@@ -307,13 +318,30 @@ def score(spoken: str, name: str, handle: str) -> float:
     return sum(max(likeness(word, other) for other in known) for word in said) / len(said)
 
 
+def members_score(spoken: str, members: list[tuple[str, str]]) -> float:
+    """How well "Kaitlan and Sam" picks out exactly these people, each spoken name taking the member it fits best."""
+    parts = [part for part in re.split(r",|&|\band\b", spoken) if part.strip()]
+    if len(parts) != len(members):
+        return 0.0
+    left, total = list(members), 0.0
+    for part in parts:
+        best = max(left, key=lambda member: score(part, *member))
+        total += score(part, *best)
+        left.remove(best)
+    return total / len(parts)
+
+
 async def conversation_with(to: str) -> tuple[str, str] | None:
-    """The chat id and name of the one person `to` sounds like, None when nobody does; asks back when several do."""
-    people = [line.split("\t") for line in (await osascript(MESSAGES_PEOPLE)).splitlines() if line.count("\t") == 2]
+    """The chat id and name of the one conversation `to` sounds like, None when none does; asks back when several do."""
     best: dict[str, tuple[float, str]] = {}  # by name, so one person's iMessage and SMS chats count once
-    for conversation, name, handle in people:
-        label = name or handle
-        if (match := score(to, name, handle)) >= MATCH and match > best.get(label, (0.0, ""))[0]:
+    for line in (await osascript(MESSAGES_PEOPLE)).splitlines():
+        if line.count("\t") != 3:
+            continue
+        conversation, group, names, handles = line.split("\t")
+        members = list(zip(names.split("|")[:-1], handles.split("|")[:-1]))
+        label = group or " and ".join(name for name, _ in members)
+        match = max(members_score(to, members), score(to, group, "") if group else 0.0)
+        if match >= MATCH and match > best.get(label, (0.0, ""))[0]:
             best[label] = (match, conversation)
     ranked = sorted(best.items(), key=lambda item: -item[1][0])
     if not ranked:
@@ -332,7 +360,9 @@ async def messages(arguments: dict, confirm: Confirm) -> str:
     elif HANDLE.match(to):
         script, target, name = MESSAGES_SEND, to, to  # someone new: a conversation starts
     else:
-        raise AppError(f"No conversation with {to!r} in Messages. Ask the user for their number.")
+        raise AppError(f"No conversation with {to!r} in Messages. If that conversation is open on the screen and you can "
+                       "control it, type the text into its message box, ask the user to confirm it, and press Return "
+                       "only on a yes. Otherwise ask the user for their number.")
     if not await confirm(f"Text {name} saying: {text[:SPOKEN_TEXT_CHARACTERS]}?"):
         return DECLINED
     await osascript(script, target, text)
