@@ -10,9 +10,11 @@ from agent import Agent, Ask, Confirm
 
 # Read by the background agent after its prompt: nobody watches it, and its last message becomes a report.
 BACKGROUND_NOTE = ("You are working in the background: the user is not watching and is busy with something else. Do the "
-                   "whole task without narrating. Ask the user only when you cannot go on, since a question interrupts "
-                   "them. Your final message is spoken later as a report, so state the result itself, complete on its "
-                   "own, in under 35 words.")
+                   "whole task without narrating. Google Search blocks this browser with a CAPTCHA, so search with "
+                   "https://duckduckgo.com/html/?q=... or go straight to the site. Ask the user only when you cannot go "
+                   "on, since a question interrupts them. Your final message is spoken later as a report, so state the "
+                   "result itself, complete on its own, in under 35 words. This browser closes when you finish, so "
+                   "never offer to carry on from where you left it.")
 UNTITLED = "Background task"
 REPORT = "{title}: {answer}"
 ASKED = "About {title}: {question}"

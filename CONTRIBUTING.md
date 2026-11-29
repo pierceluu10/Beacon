@@ -25,6 +25,13 @@ The tests cost nothing and need no key, microphone or person: no test calls Clau
 made with `say` and fed through a fake input device ([`tests/fake_microphone.py`](tests/fake_microphone.py)), and
 browser tests drive headless Chrome on pages in [`tests/site/`](tests/site). Run both before you open a pull request.
 
+One opt-in suite does call Claude: [`tests/test_live.py`](tests/test_live.py) runs background work end to end on public
+sites with your own key (a few cents, a few minutes). Run it when you change background work or its prompts:
+
+```bash
+BEACON_LIVE=1 uv run pytest -s tests/test_live.py
+```
+
 ## Making a change
 
 - **Safety changes need a test.** A change to [`gate.py`](gate.py) or [`inspect.js`](inspect.js) adds a case to
