@@ -740,6 +740,7 @@ class ScriptedEars:
     def __init__(self, spoken: list[str], *heard: str) -> None:
         self._spoken, self._heard = spoken, list(heard)
         self.working = False
+        self.floor = asyncio.Lock()
 
     async def __aenter__(self) -> "ScriptedEars":
         return self
@@ -847,7 +848,7 @@ def test_a_fatal_error_is_spoken_once_and_its_reason_is_printed_on_exit(
     monkeypatch.setattr(main, "Mouth", lambda *settings: ScriptedMouth(said))
     monkeypatch.setattr(main, "Ears", lambda *settings: ScriptedEars(said, *heard))
     monkeypatch.setattr(main, "Side", lambda *settings: ScriptedSide())
-    monkeypatch.setattr(main, "build_agent", lambda config, mode, ears, memory: BrokenAgent(error, starts))
+    monkeypatch.setattr(main, "build_agent", lambda config, mode, ears, memory, offload: BrokenAgent(error, starts))
     with pytest.raises(SystemExit) as stopped:
         asyncio.run(main.main())
     assert said == spoken, f"the user heard {said}"
@@ -1101,6 +1102,25 @@ def test_whole_mac_results_echo_the_toolset_and_stop_the_batch_at_the_first_fail
     assert results[3]["content"] == "The user said: the second one", results[3]
 
 
+@pytest.mark.parametrize("queue", [True, False], ids=["with a background queue", "without one"])
+def test_the_whole_mac_offers_the_background_tool_only_with_a_queue_and_hands_calls_to_it(queue) -> None:
+    handed: list[dict] = []
+
+    async def offload(arguments: dict) -> str:
+        handed.append(arguments)
+        return "Started 'Flights' in the background."
+
+    driver = mac.MacAgent("claude-opus-5-5", no_memory(Path()), "prompt", NO_CONFIRM, NO_CONFIRM, silent,
+                          offload=offload if queue else None)
+    driver._mac = ScriptedMac()
+    assert (agent.BACKGROUND_TOOL in driver._tools) is queue and agent.BACKGROUND_TOOL not in mac.TOOLS
+    if queue:
+        arguments = {"action": "start", "title": "Flights", "task": "find flights to Lisbon"}
+        [result] = asyncio.run(driver._results([SimpleNamespace(id="1", name="background", input=arguments)]))
+        assert handed == [arguments] and result == {"type": "tool_result", "tool_use_id": "1",
+                                                    "content": "Started 'Flights' in the background."}, result
+
+
 @pytest.mark.parametrize(("modifiers", "expected"), [
     ("", 0), ("shift", mac.Quartz.kCGEventFlagMaskShift),
     ("cmd+shift", mac.Quartz.kCGEventFlagMaskCommand | mac.Quartz.kCGEventFlagMaskShift),
@@ -1112,3 +1132,20 @@ def test_whole_mac_modifier_names_become_key_flags(modifiers: str, expected: int
 def test_whole_mac_refuses_a_modifier_it_does_not_know() -> None:
     with pytest.raises(mac.MacActionError, match="hyper"):
         mac._flags("hyper+shift")
+
+
+def test_the_browser_hands_background_calls_to_the_queue_without_the_gate(tmp_path: Path) -> None:
+    handed: list[dict] = []
+
+    async def offload(arguments: dict) -> str:
+        handed.append(arguments)
+        return "Nothing is running in the background."
+
+    driver = Agent("claude-opus-5-5", tmp_path / "profile", no_memory(tmp_path), "prompt", frozenset(), never_asked,
+                   never_asked, silent, offload=offload)
+    assert driver._extra_tools == [agent.BACKGROUND_TOOL]
+    assert asyncio.run(driver._use("background", {"action": "status"})) == "Nothing is running in the background."
+    assert handed == [{"action": "status"}]
+    unqueued = Agent("claude-opus-5-5", tmp_path / "profile", no_memory(tmp_path), "prompt", frozenset(), never_asked,
+                     never_asked, silent)
+    assert unqueued._extra_tools == [] and asyncio.run(unqueued._use("background", {})) == "Unknown tool background."

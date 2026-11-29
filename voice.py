@@ -149,6 +149,7 @@ class Ears:
         self._quiet = asyncio.Event()  # cleared while someone is in the middle of a phrase
         self._quiet.set()
         self._voice = asyncio.Lock()  # one spoken line at a time
+        self.floor = asyncio.Lock()  # held through a conversation with the user, which background work waits for
         self._speech: asyncio.Task | None = None  # the line being spoken, which the push-to-talk key cuts off
         self._later: set[asyncio.Task] = set()
         self._talking = False
@@ -325,6 +326,11 @@ class Ears:
                 waiter.set_result(heard)
                 return True
         return False
+
+    def pass_on(self, heard: Heard) -> None:
+        """Give an utterance one listener took to the next one, or to the next hear if nobody else is listening."""
+        if not self._hand(heard):
+            self._barged = heard
 
     async def hear(self, timeout: float | None = None) -> Heard | None:
         """The next finished utterance, or None if nobody starts speaking within timeout seconds. A deadline means

@@ -20,7 +20,8 @@ REPLY_PROMPT = (
     "while you work. Reply out loud in one or two short sentences: answer questions from what is "
     "on screen and what you have done, and acknowledge requests. Never claim something happened that the steps do not "
     "show. Then decide what happens to the task: continue (a question or a remark: nothing changes), change (they want "
-    "something different, more, or less: the task is handed their words and adapts), or stop (they want it to stop). "
+    "something different, more, or less, or something else done in the background: the task is handed their words and "
+    "adapts), or stop (they want it to stop). "
     + SPEAKING_STYLE)
 REPLY_TOOL = {
     "name": "reply",

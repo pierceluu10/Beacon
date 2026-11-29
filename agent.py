@@ -74,6 +74,21 @@ MAX_STEPS = 40
 KEPT_PAGES = 4
 WARMUP = "warmup"
 DECLINED = "The user said no. Do not retry or work around it. Stop and tell the user what you left undone."
+# The handler lives in background.py; the schema sits here beside ASK_TOOL, since both agents offer it.
+TEXT = {"type": "string"}
+BACKGROUND_TOOL = {
+    "name": "background",
+    "description": (
+        "Hand work off to the background, so the user can go on with other things at once. Use it when the user asks "
+        "for something to happen in the background or while they do something else. start: run `task` in a separate, "
+        "unseen browser that also has the app tools, and say the result out loud when it is done; write `task` as the "
+        "whole request with every detail the user gave, since it is read on its own, and `title` as 2 to 5 words naming "
+        "it. Tasks run one after another. status: what is running, queued and recently finished, with the results. "
+        "cancel: stop the running task and drop the queue. Background work cannot see the user's screen or files."),
+    "input_schema": {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["start", "status", "cancel"]}, "title": TEXT, "task": TEXT},
+        "required": ["action"]},
+}
 NO_ANSWER = "The user did not answer."
 INTERRUPTED = "[The user interrupted you before you finished. Wait for their next request.]"
 OUT_OF_STEPS = "I ran out of steps before finishing."
@@ -88,6 +103,7 @@ SAID_STEP = "You said: {text}"
 Confirm = Callable[[str], Awaitable[bool]]
 Ask = Callable[[str], Awaitable[str | None]]
 Narrate = Callable[[str], None]
+Offload = Callable[[dict], Awaitable[str]]
 
 
 class BrowserStartError(Exception):
@@ -106,8 +122,9 @@ class Conversation:
     """What both agents share: the memory at the start of a conversation, the first line of each task spoken at once,
     the user's words that arrive mid-task, and the task's steps for a quick spoken reply about it."""
 
-    def __init__(self, memory: Memory, narrate: Narrate) -> None:
-        self._memory, self._narrate = memory, narrate
+    def __init__(self, memory: Memory, narrate: Narrate, offload: Offload | None) -> None:
+        self._memory, self._narrate, self._offload = memory, narrate, offload
+        self._extra_tools = [BACKGROUND_TOOL] if offload else []
         self._messages: list[dict] = []
         self._heard: list[str] = []
         self._thinking: asyncio.Future[Message] | None = None
@@ -179,8 +196,9 @@ class Agent(Conversation):
     """One browser, one conversation. Use as an async context manager."""
 
     def __init__(self, model: str, profile_dir: Path, memory: Memory, system: list[dict], blocked_hosts: frozenset[str],
-                 confirm: Confirm, ask: Ask, narrate: Narrate, headless: bool = False, extension_token: str = "") -> None:
-        super().__init__(memory, narrate)
+                 confirm: Confirm, ask: Ask, narrate: Narrate, headless: bool = False, extension_token: str = "", *,
+                 offload: Offload | None = None) -> None:
+        super().__init__(memory, narrate, offload)
         self._model, self._blocked_hosts, self._confirm, self._ask = model, blocked_hosts, confirm, ask
         upload_dir = memory.folder
         self._profile_dir = profile_dir
@@ -215,7 +233,7 @@ class Agent(Conversation):
         await self._browser.initialize()
         listed = await self._browser.list_tools()
         self._tools = [{"name": tool.name, "description": tool.description, "input_schema": tool.input_schema}
-                       for tool in listed.tools if tool.name in BROWSER_TOOLS] + [ASK_TOOL, *apps.APP_TOOLS]
+                       for tool in listed.tools if tool.name in BROWSER_TOOLS] + [ASK_TOOL, *apps.APP_TOOLS, *self._extra_tools]
         # The window opens now, not on the first command.
         opened = await self._browser.call_tool("browser_tabs", {"action": "list"})
         if opened.is_error:
@@ -331,6 +349,8 @@ class Agent(Conversation):
         if tool == ASK_TOOL["name"]:
             answer = await self._ask(str(arguments.get("question", "")))
             return f"The user said: {answer}" if answer else NO_ANSWER
+        if tool == BACKGROUND_TOOL["name"] and self._offload:
+            return await self._offload(arguments)
         if tool in apps.APPS:
             with span("app", tool=tool):
                 return await apps.use(tool, arguments, self._confirm)
