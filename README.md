@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" width="96" alt="Beacon logo: a white pointer cut out of an amber light on a dark tile">
+  <img src="logo.png" width="96" alt="Beacon logo: a cyan block sending a beam of light straight up from a navy tile">
 </p>
 <h1 align="center"><code>beacon</code></h1>
 <p align="center"><b>Say it. Keep working. Beacon handles it in the background.</b></p>
