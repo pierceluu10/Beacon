@@ -15,6 +15,7 @@ ECHO_TAIL_SECONDS = 0.3
 QUIET_WAIT_SECONDS = 3  # how long a spoken line waits for the user to finish a sentence
 MAX_UTTERANCE_SECONDS = 15
 MICROPHONE_LINGER_SECONDS = 0.5  # back-to-back listening windows keep the microphone open instead of cutting a phrase
+FOLLOW_UP_SECONDS = 8  # how long the microphone stays open for a follow-up after an answer, unless changed
 RESTART_AFTER_LINES = 8  # the recogniser keeps every line's audio and re-reads all of it on each update
 SAMPLE_RATE = 16_000
 MICROPHONE_CHECK_FRAMES = SAMPLE_RATE // 2
@@ -142,6 +143,7 @@ class Ears:
         self._keyterms, self._mouth, self._wake = keyterms, mouth, wake
         self._names = tuple(keyterms)
         self.working = False  # set by the conversation while a task runs; only shown in the menu bar
+        self.follow_up = FOLLOW_UP_SECONDS  # 0: no listening after an answer
         self._waiters: list[asyncio.Future[Heard]] = []
         self._expecting = 0  # waiters with a deadline: Beacon expects an answer, so the microphone opens for it
         self._quiet = asyncio.Event()  # cleared while someone is in the middle of a phrase
@@ -193,6 +195,10 @@ class Ears:
         """Listen for the agent's name between commands, or only open the microphone when there is a reason to."""
         self._wake = wake
         self._refresh()
+
+    def set_follow_up(self, seconds: float) -> None:
+        """How long to listen for a follow-up after an answer without the name or the key; 0 turns it off."""
+        self.follow_up = seconds
 
     def push(self, down: bool) -> None:
         """The push-to-talk key. Pressing it cuts off Beacon's speech and opens the microphone; releasing it delivers

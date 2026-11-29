@@ -21,7 +21,7 @@ from mac import MacAgent, MacPermissionError, request_permissions
 from memory import Memory
 from mouth import SPEAKING_STYLE, Mouth
 from side import CHANGE, STOP, Side
-from voice import Ears, Heard, MicrophoneSilentError, is_dismissal, is_stop, parse_yes_no, wake_command
+from voice import FOLLOW_UP_SECONDS, Ears, Heard, MicrophoneSilentError, is_dismissal, is_stop, parse_yes_no, wake_command
 
 HOME = Path("~/.beacon").expanduser()
 CONFIG_PATH = HOME / "config.toml"
@@ -32,7 +32,6 @@ MODEL = "claude-haiku-5-5"
 QUICK_MODEL = "claude-haiku-5-5"  # the greeting and replies while a task runs
 STT_MODEL = "MEDIUM_STREAMING"
 CONTINUATION_SECONDS = 0.8  # a pause mid-sentence puts 0.47 to 0.52 s between its two transcripts; 0.6 missed some under load
-FOLLOW_UP_SECONDS = 8
 CONFIRM_SECONDS = 8
 CONFIRM_ATTEMPTS = 2
 ASK_SECONDS = 180
@@ -264,9 +263,9 @@ async def converse(ears: Ears, agent: Agent | MacAgent, side: Side, memory: Memo
             if late:  # said as the task was finishing: carried out next, as if said just after
                 command = late
                 continue
-            if await agent.media_playing():  # a playing video would be heard as follow-up commands
+            if not ears.follow_up or await agent.media_playing():  # a playing video would be heard as follow-ups
                 break
-            follow_up = await ears.hear(FOLLOW_UP_SECONDS)
+            follow_up = await ears.hear(ears.follow_up)
             command = addressed(follow_up, names) if follow_up and follow_up.pushed else await hear_whole(ears, follow_up)
             if command and wake_command(command, names) == "":
                 command = ""  # the name alone in the follow-up window is a wake, not a command

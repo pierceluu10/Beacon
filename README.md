@@ -66,7 +66,8 @@ only after a restart), and start Beacon again. Then **hold ⌥Space** (default k
 - **"Hey Beacon"**: say the name and the command, or the name, wait for the chime, then speak. Works while it is
   talking too. Turn it off in the menu or Settings to keep the microphone closed until you hold the key.
 
-After an answer you have 8 seconds to follow up without either. Mid-task you can **ask** ("what are you
+After an answer you have 8 seconds to follow up without either; **Listen after answering** in Settings turns
+this off or sets the length (3 to 30 seconds). Mid-task you can **ask** ("what are you
 seeing?"), **redirect** ("make it Saturday") or **stop** ("stop", "never mind").
 
 ### The menu bar

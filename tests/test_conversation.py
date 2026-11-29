@@ -103,7 +103,7 @@ def test_settings_start_from_the_defaults_and_keep_only_known_keys(tmp_path: Pat
     assert menubar.load_settings(path) == menubar.DEFAULT_SETTINGS
     path.write_text(json.dumps({"wake": False, "mode": "window", "volume": 11}))
     loaded = menubar.load_settings(path)
-    assert loaded == {"mode": "window", "wake": False, "hotkey": menubar.DEFAULT_HOTKEY}, loaded
+    assert loaded == menubar.DEFAULT_SETTINGS | {"mode": "window", "wake": False}, loaded
 
 
 def test_menu_choices_are_saved_and_reach_the_running_ears(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -112,14 +112,17 @@ def test_menu_choices_are_saved_and_reach_the_running_ears(tmp_path: Path, monke
     beacon = menubar.Beacon(dict(menubar.DEFAULT_SETTINGS))
     calls = []
     beacon._loop = SimpleNamespace(call_soon_threadsafe=lambda method, *arguments: calls.append((method, arguments)))
-    beacon._ears = SimpleNamespace(activity="ready", set_wake="set_wake", push="push")
+    beacon._ears = SimpleNamespace(activity="ready", set_wake="set_wake", push="push", set_follow_up="set_follow_up")
     beacon._thread = SimpleNamespace(is_alive=lambda: True)
     chosen = {"code": 96, "modifiers": 0, "label": "F5"}
-    for message in ({"action": "wake"}, {"action": "hotkey", "hotkey": chosen}, {"action": "push", "down": True}):
+    for message in ({"action": "wake"}, {"action": "hotkey", "hotkey": chosen}, {"action": "push", "down": True},
+                    {"action": "follow_up_seconds", "seconds": 99}, {"action": "follow_up"}):
         beacon.act(message)
     saved = json.loads((tmp_path / "settings.json").read_text())
-    assert saved == {"mode": "mac", "wake": False, "hotkey": chosen}, saved
-    assert calls == [("set_wake", (False,)), ("push", (True,))], calls
+    assert saved == {"mode": "mac", "wake": False, "hotkey": chosen, "follow_up": False,
+                     "follow_up_seconds": menubar.FOLLOW_UP_RANGE[1]}, saved
+    assert calls == [("set_wake", (False,)), ("push", (True,)), ("set_follow_up", (menubar.FOLLOW_UP_RANGE[1],)),
+                     ("set_follow_up", (0,))], calls
 
 
 def test_while_starting_or_off_the_key_reaches_nothing() -> None:

@@ -12,6 +12,8 @@ let settingsWidth: CGFloat = 520
 let markSize: CGFloat = 56
 let iconWidth: CGFloat = 20  // symbols differ in width; a fixed column keeps the row text aligned
 let fallbackMark = "light.beacon.max"
+let followUpRange: ClosedRange<Double> = 3...30  // seconds; menubar.py clamps to the same ends
+let secondsWidth: CGFloat = 36  // fits "30 s", so the slider does not shift as the number changes
 
 /// Shared state for the SwiftUI windows. main.swift sets `status` on every update and fills the two closures.
 final class SettingsModel: ObservableObject {
@@ -191,6 +193,11 @@ struct SettingsView: View {
                     // The controls show the live status and only send the action; the next status update confirms it.
                     Toggle("Listen for “Hey \(status.name)”",
                            isOn: Binding(get: { status.wake }, set: { _ in send(["action": "wake"]) }))
+                    Toggle(isOn: Binding(get: { status.followUp }, set: { _ in send(["action": "follow_up"]) })) {
+                        Text("Listen after answering")
+                        Text("Follow up without the name or the key.")
+                    }
+                    if status.followUp { FollowUpSlider(seconds: status.followUpSeconds) }
                     LabeledContent("Push-to-talk key") {
                         HStack {
                             Text(status.hotkey.label).foregroundStyle(.secondary)
@@ -221,6 +228,27 @@ struct SettingsView: View {
         .scrollDisabled(true)
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: settingsWidth)
+    }
+}
+
+/// Moves freely while dragged and sends the new length once, when let go.
+struct FollowUpSlider: View {
+    let seconds: Int
+    @State private var dragged: Double?
+
+    var body: some View {
+        let shown = dragged ?? Double(seconds)
+        LabeledContent("Listen for") {
+            HStack {
+                Slider(value: Binding(get: { shown }, set: { dragged = $0 }), in: followUpRange, step: 1) { editing in
+                    if !editing, let dragged {
+                        send(["action": "follow_up_seconds", "seconds": Int(dragged)])
+                    }
+                }
+                Text("\(Int(shown)) s").monospacedDigit().foregroundStyle(.secondary).frame(width: secondsWidth, alignment: .trailing)
+            }
+        }
+        .onChange(of: seconds) { dragged = nil }  // the saved value has caught up
     }
 }
 

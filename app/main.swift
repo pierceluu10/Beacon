@@ -22,6 +22,8 @@ struct Status: Decodable, Equatable {
     var wake: Bool
     var hotkey: Hotkey
     var name: String
+    var followUp: Bool
+    var followUpSeconds: Int
 }
 
 let barPoints: CGFloat = 22  // the menu bar's usable height

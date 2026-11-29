@@ -739,3 +739,29 @@ def test_the_name_in_the_follow_up_window_is_a_wake_not_a_command(ears, run, use
 
     run(asyncio.wait_for(scenario(), HEAR_SECONDS + REPLY_HANDLED_SECONDS))
     assert len(agent.commands) == 1 and spoken == [RESULT], f"the agent ran {agent.commands} and said {spoken}"
+
+
+@pytest.mark.parametrize("follow_up", [main.FOLLOW_UP_SECONDS, 0], ids=["on", "off"])
+def test_after_an_answer_a_plain_reply_is_heard_only_while_listening_after_answering_is_on(
+        ears, run, user_says, user_replies, follow_up):
+    """The fake user answers "Yes." to every answer, so while the window is open each answer brings another."""
+    agent, spoken = StubAgent(), user_replies({RESULT: "yes"})
+    memory = SimpleNamespace(stamp=tuple)
+    ears.set_follow_up(follow_up)
+
+    async def scenario() -> None:
+        conversation = asyncio.create_task(main.converse(ears, agent, SimpleNamespace(), memory, CONFIG))
+        try:
+            user_says("wakecmd")
+            while RESULT not in spoken:
+                await asyncio.sleep(JUST_AFTER_SECONDS)
+            await asyncio.sleep(REPLY_HANDLED_SECONDS)
+        finally:
+            conversation.cancel()
+
+    try:
+        run(asyncio.wait_for(scenario(), HEAR_SECONDS + REPLY_HANDLED_SECONDS))
+    finally:
+        ears.set_follow_up(main.FOLLOW_UP_SECONDS)
+    print(agent.commands, spoken)
+    assert (len(agent.commands) > 1) == bool(follow_up), f"with follow_up={follow_up} the agent ran {agent.commands}"

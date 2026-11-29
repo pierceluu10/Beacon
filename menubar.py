@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import apps
 import main
-from voice import Ears
+from voice import FOLLOW_UP_SECONDS, Ears
 
 SOURCES = sorted(Path(__file__).with_name("app").glob("*.swift"))
 ICON = Path(__file__).with_name("mark.png")
@@ -27,7 +27,9 @@ START_POLL_SECONDS = 0.1
 QUIT = {"action": "quit"}
 MODES = (main.MAC, main.CHROME, main.WINDOW)
 DEFAULT_HOTKEY = {"code": 49, "modifiers": 2048, "label": "⌥Space"}  # Carbon's key code for Space and its Option mask
-DEFAULT_SETTINGS = {"mode": main.MAC, "wake": True, "hotkey": DEFAULT_HOTKEY}
+FOLLOW_UP_RANGE = (3, 30)  # seconds; the Settings slider has the same ends
+DEFAULT_SETTINGS = {"mode": main.MAC, "wake": True, "hotkey": DEFAULT_HOTKEY, "follow_up": True,
+                    "follow_up_seconds": FOLLOW_UP_SECONDS}
 
 
 def load_settings(path: Path = SETTINGS) -> dict:
@@ -103,11 +105,16 @@ class Beacon:
 
     def _started(self, ears: Ears) -> None:  # called on the assistant's thread
         ears.set_wake(self.settings["wake"])  # in case it was switched while Beacon was starting
+        ears.set_follow_up(self.follow_up)
         self._ears = ears
 
     def _on_ears(self, method: str, *arguments: object) -> None:
         if self.state not in (OFF, STARTING):
             self._loop.call_soon_threadsafe(getattr(self._ears, method), *arguments)
+
+    @property
+    def follow_up(self) -> int:
+        return self.settings["follow_up_seconds"] if self.settings["follow_up"] else 0
 
     def act(self, message: dict) -> None:
         action = message["action"]
@@ -117,6 +124,14 @@ class Beacon:
             self.settings["wake"] = not self.settings["wake"]
             save_settings(self.settings)
             self._on_ears("set_wake", self.settings["wake"])
+        elif action in ("follow_up", "follow_up_seconds"):
+            if action == "follow_up":
+                self.settings["follow_up"] = not self.settings["follow_up"]
+            else:
+                low, high = FOLLOW_UP_RANGE
+                self.settings["follow_up_seconds"] = max(low, min(high, int(message["seconds"])))
+            save_settings(self.settings)
+            self._on_ears("set_follow_up", self.follow_up)
         elif action == "hotkey":
             self.settings["hotkey"] = message["hotkey"]
             save_settings(self.settings)
@@ -147,6 +162,8 @@ def run() -> None:
         while True:
             status = json.dumps({"state": beacon.state, "mode": beacon.settings["mode"], "token": bool(config.extension_token),
                                  "wake": beacon.settings["wake"], "hotkey": beacon.settings["hotkey"],
+                                 "followUp": beacon.settings["follow_up"],
+                                 "followUpSeconds": beacon.settings["follow_up_seconds"],
                                  "name": config.agent_name}, ensure_ascii=False)
             if status != shown:
                 helper.stdin.write(status + "\n")
