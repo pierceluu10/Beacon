@@ -1,5 +1,5 @@
 // Beacon's hosted keys: forwards Claude and ElevenLabs requests with the owner's keys, swaps in Beacon's stored prompts and
-// stops each Mac at $1 of Claude.
+// stops each Mac at $1 of Claude and its share of speech.
 // The device id arrives as the Anthropic SDK's api_key, or as x-api-key from the voice.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -13,6 +13,7 @@ import {
   NEW_DEVICES_PER_IP_PER_DAY,
   PRICES,
   refusal,
+  speechRefusal,
   streamedUsage,
 } from "./credit.ts";
 import { UnknownPromptError, withPrompts } from "./prompt.ts";
@@ -22,10 +23,17 @@ const ELEVENLABS_SPEECH = "https://api.elevenlabs.io/v1/text-to-speech/";
 const DAY_MILLISECONDS = 86_400_000;
 const FORWARDED_ANTHROPIC_HEADERS = ["anthropic-version", "anthropic-beta"];
 const SPEECH_PATH = /\/v1\/text-to-speech\/([A-Za-z0-9]+)\/stream$/;
+// Beacon's one voice, as mouth.py asks for it. The server sets them all, so the hosted key speaks nothing else.
+const VOICE = "kQWyq6XfiOkDFCzENZHW";
+const SPEECH_MODEL = "eleven_v4_turbo";
+const SPEECH_FORMAT = "pcm_24000";
+const SPEECH_STABILITY = 0.4;
+const DEVICE_COLUMNS = "id, spent_usd, speech_characters, credit_requested_at";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
-type Device = { id: string; spent_usd: number; credit_requested_at: string | null };
+type Device = { id: string; spent_usd: number; speech_characters: number; credit_requested_at: string | null };
+type Today = { usd: number; speech: number }; // everyone's Claude spend and speech so far today
 
 function failure(status: number, type: string, message: string): Response {
   return Response.json({ type: "error", error: { type, message } }, { status });
@@ -35,8 +43,7 @@ function failure(status: number, type: string, message: string): Response {
 async function device(request: Request): Promise<Device | Response> {
   const id = callerId(request.headers);
   if (!isDevice(id)) return failure(401, "authentication_error", "Missing or malformed Beacon device id.");
-  const { data: known, error } = await db.from("devices").select("id, spent_usd, credit_requested_at").eq("id", id)
-    .maybeSingle();
+  const { data: known, error } = await db.from("devices").select(DEVICE_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw error;
   if (known) return known;
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
@@ -47,8 +54,7 @@ async function device(request: Request): Promise<Device | Response> {
   if ((count ?? 0) >= NEW_DEVICES_PER_IP_PER_DAY) {
     return failure(429, "rate_limit_error", "Too many new Beacon installs from this network today.");
   }
-  const { data: created, error: creating } = await db.from("devices").insert({ id, ip })
-    .select("id, spent_usd, credit_requested_at").single();
+  const { data: created, error: creating } = await db.from("devices").insert({ id, ip }).select(DEVICE_COLUMNS).single();
   if (creating) throw creating;
   return created;
 }
@@ -64,15 +70,14 @@ async function storedPrompt(name: string): Promise<string | null> {
   return prompts.get(name)!;
 }
 
-async function spentToday(): Promise<number> {
+async function spentToday(): Promise<Today> {
   const today = new Date().toISOString().slice(0, 10);
-  const { data, error } = await db.from("daily_spend").select("usd").eq("day", today).maybeSingle();
+  const { data, error } = await db.from("daily_spend").select("usd, speech_characters").eq("day", today).maybeSingle();
   if (error) throw error;
-  return Number(data?.usd ?? 0);
+  return { usd: Number(data?.usd ?? 0), speech: data?.speech_characters ?? 0 };
 }
 
-function refused(caller: Device, today: number): Response | null {
-  const reason = refusal(Number(caller.spent_usd), today);
+function refused(reason: { status: number; type: string; message: string } | null): Response | null {
   return reason && failure(reason.status, reason.type, reason.message);
 }
 
@@ -110,23 +115,26 @@ async function messages(request: Request, caller: Device): Promise<Response> {
   return new Response(text, { status: answer.status, headers: { "content-type": "application/json" } });
 }
 
-async function speech(request: Request, caller: Device, voice: string): Promise<Response> {
-  const body = await request.json();
-  if (typeof body.text !== "string" || body.text.length > MAX_SPEECH_CHARACTERS) {
-    return failure(400, "invalid_request_error", `Speech text must be at most ${MAX_SPEECH_CHARACTERS} characters.`);
+async function speech(request: Request, caller: Device, today: Today, voice: string): Promise<Response> {
+  if (voice !== VOICE) return failure(400, "invalid_request_error", `Voice ${voice} is not offered.`);
+  const text = (await request.json())?.text;
+  if (typeof text !== "string" || !text || text.length > MAX_SPEECH_CHARACTERS) {
+    return failure(400, "invalid_request_error", `Speech text must be 1 to ${MAX_SPEECH_CHARACTERS} characters.`);
   }
-  const target = `${ELEVENLABS_SPEECH}${voice}/stream${new URL(request.url).search}`;
+  const blocked = refused(speechRefusal(caller.speech_characters, today.speech, text.length));
+  if (blocked) return blocked;
+  const target = `${ELEVENLABS_SPEECH}${VOICE}/stream?output_format=${SPEECH_FORMAT}`;
   const answer = await fetch(target, {
     method: "POST",
     headers: { "content-type": "application/json", "xi-api-key": Deno.env.get("ELEVENLABS_API_KEY")! },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ text, model_id: SPEECH_MODEL, voice_settings: { stability: SPEECH_STABILITY } }),
   });
-  if (answer.ok) EdgeRuntime.waitUntil(count("add_speech", { device: caller.id, characters: body.text.length }));
+  if (answer.ok) EdgeRuntime.waitUntil(count("add_speech", { device: caller.id, characters: text.length }));
   return new Response(answer.body, { status: answer.status, headers: { "content-type": "application/octet-stream" } });
 }
 
 // One request per device, once its credit is spent. The owner reviews them in the devices table and grants another dollar
-// with: update devices set spent_usd = 0, credit_requested_at = null where id = '...';
+// with: update devices set spent_usd = 0, speech_characters = 0, credit_requested_at = null where id = '...';
 async function creditRequest(caller: Device): Promise<Response> {
   if (Number(caller.spent_usd) < CREDIT_USD) return failure(400, "invalid_request_error", "This Mac still has credit.");
   if (caller.credit_requested_at) return failure(409, "already_requested", "More credit was already requested.");
@@ -141,10 +149,15 @@ Deno.serve(async (request) => {
   const [caller, today] = await Promise.all([device(request), spentToday()]);
   if (caller instanceof Response) return caller;
   if (path.endsWith("/credit-request")) return creditRequest(caller);
-  const blocked = refused(caller, today);
+  const blocked = refused(refusal(Number(caller.spent_usd), today.usd));
   if (blocked) return blocked;
-  if (path.endsWith("/v1/messages")) return messages(request, caller);
-  const voice = path.match(SPEECH_PATH)?.[1];
-  if (voice) return speech(request, caller, voice);
+  try {
+    if (path.endsWith("/v1/messages")) return await messages(request, caller);
+    const voice = path.match(SPEECH_PATH)?.[1];
+    if (voice) return await speech(request, caller, today, voice);
+  } catch (error) {
+    if (error instanceof SyntaxError) return failure(400, "invalid_request_error", "The request body is not JSON.");
+    throw error;
+  }
   return failure(404, "not_found_error", `No route for ${path}.`);
 });

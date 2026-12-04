@@ -56,3 +56,15 @@ def test_a_refused_credit_request_raises(monkeypatch: pytest.MonkeyPatch) -> Non
         transport=httpx2.MockTransport(lambda request: httpx2.Response(503, json={})), **options))
     with pytest.raises(httpx2.HTTPStatusError):
         asyncio.run(credit.ask_for_more())
+
+
+def test_beacons_server_speaks_in_exactly_the_voice_mouth_asks_for() -> None:
+    """The server refuses other voices and sets the rest itself, so a change on one side alone would silence the hosted
+    voice."""
+    import mouth
+
+    server = (Path(__file__).parent.parent / "supabase/functions/beacon/index.ts").read_text()
+    expected = [f'const VOICE = "{mouth.ELEVENLABS_VOICE}";', f'const SPEECH_MODEL = "{mouth.ELEVENLABS_MODEL}";',
+                f'const SPEECH_FORMAT = "{mouth.OUTPUT_FORMAT}";', f"const SPEECH_STABILITY = {mouth.ELEVENLABS_STABILITY};"]
+    for line in expected:
+        assert line in server, line
