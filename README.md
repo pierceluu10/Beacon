@@ -8,12 +8,6 @@
   <img src="https://img.shields.io/badge/macOS-Apple%20silicon-lightgrey" alt="macOS on Apple silicon">
   <img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12">
 </p>
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#configuration">Configuration</a> ·
-  <a href="#security">Security</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
-</p>
 
 Beacon is a voice computer-use agent for macOS. Hold a key or say "Hey Beacon", say what you want, and it works
 on your screen with the real mouse and keyboard, in any app. Talk to it while it works: ask what it sees, change
@@ -32,20 +26,27 @@ Beacon: "Got it, Saturday."
 ## Features
 
 - **Any app, real input**: screenshots plus the real mouse and keyboard, or a Chrome window it drives directly.
+- **Your apps directly**: Calendar, Reminders, Notes, Music or Spotify, Messages, Mail and volume in a second or
+  less, no clicking. Texts and emails are read back for a spoken yes before they go.
+- **Files without Finder** (Whole Mac): finds what you just downloaded, moves it, trashes it, opens a folder in
+  your editor, and reads whole PDFs and documents.
+- **Answers out loud at once** in the same voice, then gets to work.
 - **Talk over it**: ask, redirect or stop mid-task; it listens while it works and while it speaks.
 - **Spoken yes before anything irreversible** in the browser modes, checked in code against the real page.
 - **Local speech recognition** with Moonshine; nothing you say leaves the Mac except the command text.
 - **Memory**: notes and files about you, read at the start of every conversation.
-- **Native menu bar item** with a push-to-talk key recorder and a wake-word switch.
-
-## Requirements
-
-- macOS on Apple silicon, with the Xcode command line tools (`xcode-select --install`)
-- Python 3.12 and [uv](https://docs.astral.sh/uv/)
-
-No API keys needed.
+- **Native Mac app**: one setup screen for every permission, and a short Settings window.
 
 ## Quick start
+
+No API keys needed. macOS on Apple silicon.
+
+**The app**: download `Beacon.dmg` from [Releases](https://github.com/pierceluu10/Beacon/releases), drag Beacon to
+Applications and open it. It is not notarized yet, so the first time macOS blocks it: open System Settings, Privacy
+and Security, and click **Open Anyway**. Beacon then shows one screen that asks for every permission it needs.
+Allow them, click Continue, and **hold ⌥Space** to talk.
+
+**From source** (needs the Xcode command line tools, Python 3.12 and [uv](https://docs.astral.sh/uv/)):
 
 ```bash
 git clone https://github.com/pierceluu10/Beacon.git && cd Beacon
@@ -61,23 +62,24 @@ only after a restart), and start Beacon again. Then **hold ⌥Space** (default k
 
 ### Talking to it
 
-- **Push to talk**: hold ⌥Space (the default; change it in the menu), speak, let go. Pressing it while Beacon talks cuts it off.
+- **Push to talk**: hold ⌥Space (the default; change it in Settings), speak, let go. Pressing it while Beacon talks cuts it off.
 - **"Hey Beacon"**: say the name and the command, or the name, wait for the chime, then speak. Works while it is
-  talking too. Turn it off in the menu to keep the microphone closed until you hold the key.
+  talking too. Turn it off in the menu or Settings to keep the microphone closed until you hold the key.
 
-After an answer you have 8 seconds to follow up without either. Mid-task you can **ask** ("what are you
+After an answer you have 8 seconds to follow up without either; **Listen after answering** in Settings turns
+this off or sets the length (3 to 30 seconds). Mid-task you can **ask** ("what are you
 seeing?"), **redirect** ("make it Saturday") or **stop** ("stop", "never mind").
 
 ### The menu bar
 
 The mark shows a microphone while it hears you, pulsing dots while it works, a waveform while it talks, and dims
-when off. The menu holds the wake-word switch, the push-to-talk key recorder, Memory, where it works (**My whole
-Mac**, **My Chrome** or **Separate Chrome window**), Turn Off and Quit. Choices are saved in
-`~/.beacon/settings.json`.
+when off. The menu holds the wake-word switch, Settings, Turn Off and Quit. **Settings** holds the push-to-talk key,
+where it works (**Whole Mac**, **My Chrome** or **Separate Chrome window**), Memory, permissions and Open at login.
+Choices are saved in `~/.beacon/settings.json`.
 
 ### Memory
 
-**Memory…** opens notes (`~/.beacon/memory.md`: who you are, how you like things done) and files
+**Memory** (in Settings) opens notes (`~/.beacon/memory.md`: who you are, how you like things done) and files
 (`~/.beacon/memory/`: PDFs, images and text are read). Both go into each new conversation. In the browser modes the
 memory folder is the only place uploads come from. Never put passwords in memory.
 
@@ -98,6 +100,9 @@ Optional, in `~/.beacon/config.toml`:
 
 | Key | Meaning |
 |---|---|
+| `agent_name` | The name it answers to (default `Beacon`). |
+| `wake_aliases` | Other spellings the speech recogniser hears for that name, like `["Bacon"]`. |
+| `blocked_hosts` | Sites it may never open, like `["bank.example.com"]`; subdomains count too. |
 | `extension_token` | For **My Chrome** (above). |
 
 ## Security
@@ -139,20 +144,20 @@ trusting the model:
 | `mouth.py` | Speech out: the ElevenLabs voice through Beacon's server, or macOS `say` if that fails. |
 | `side.py` | The fast model behind the greeting and the quick replies mid-task. |
 | `memory.py` | Turns your notes and memory files into the first message of a conversation. |
+| `apps.py` | Calendar, Reminders, Notes, Music, Messages, Mail, volume and (in Whole Mac) files, without the screen; texts and emails wait for a spoken yes. |
+| `timing.py` | Records how long each step of a command takes to `~/.beacon/trace.jsonl`; `uv run python timing.py` sums it up. |
 | `agent.py` | Claude driving Chrome through the Playwright MCP server. |
 | `gate.py` | The rules for what needs a spoken yes and what is refused. |
 | `inspect.js` | Runs in the page to describe the element a click or key press would hit, so the gate judges the real DOM, not the model's description. |
 | `everyday.py` | Reads the address and title of the front tab of your everyday Chrome when that Chrome is the app in front. |
 | `front_tab.js` | The macOS script `everyday.py` runs. It addresses the Chrome in front by process id, because every Chrome answers to the same name. |
-| `menubar.py`, `menubar.swift`, `mark.png` | The menu bar item, its menu, the key recorder and the Memory window: a small native helper, compiled on first run (needs `xcode-select --install`). |
+| `menubar.py`, `app/`, `mark.png` | The menu bar item, onboarding, Settings, the key recorder and the Memory window: native Swift, compiled on first run from a clone (needs `xcode-select --install`), or Beacon.app's own executable. |
 | `mac.py` | The whole-Mac mode: screenshots, mouse and keyboard through Anthropic's computer toolset. |
 | `prompt.txt`, `mac_prompt.txt` | Short public prompts, for local testing with your own `ANTHROPIC_API_KEY`. On Beacon's free credit the server uses Beacon's own prompts instead. |
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the dev setup, the test suite
-and what a good pull request looks like. Anything that touches [`gate.py`](gate.py) or [`inspect.js`](inspect.js)
-needs a test that shows the action it now asks about or refuses.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

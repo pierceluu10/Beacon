@@ -1,4 +1,4 @@
-"""Shared fixtures: synthesized speech clips, two local web servers (the second gives a cross-origin iframe), scratch folders."""
+"""Shared fixtures: synthesized speech clips, two local web servers (the second gives a cross-origin iframe), scratch homes."""
 import contextlib
 import shutil
 import socket
@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import everyday
+import mouth
 
 SITE = Path(__file__).with_name("site")
 CROSS_ORIGIN_PORT_PLACEHOLDER = "8772"
@@ -30,9 +31,6 @@ CLIPS = {
     "stop": "Stop.",
     "thanks": "Thanks.",
     "pause_700": "Hey Jarvis, go to YouTube [[slnc 700]] and search for lo-fi beats.",
-    "command": "Hey Jarvis, fill in this application with my name and email, attach my resume, and submit it.",
-    "followup": "Which company was that application for?",
-    "slow": "Hey Jarvis, wait for the countdown on this page to finish, then tell me what it says.",
 }
 FACTS = "Name: Pierce Luu\nEmail: pierce@example.com\nPhone: 555 0100\nLocation: Toronto\n"
 RESUME = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
@@ -105,6 +103,13 @@ def scratch_home(home: Path) -> Iterator[Path]:
         shutil.rmtree(home / "profile", ignore_errors=True)  # a Chrome profile is tens of megabytes
 
 
+@pytest.fixture(autouse=True)
+def voice_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Every test gets its own empty voice cache, so fake audio never reaches ~/.beacon/voice."""
+    monkeypatch.setattr(mouth, "VOICE_CACHE", tmp_path / "voice")
+    return tmp_path / "voice"
+
+
 @pytest.fixture
 def front(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Stands in for the everyday browser, which a test would otherwise read from the developer's own screen.
@@ -119,10 +124,3 @@ def front(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
     monkeypatch.setattr(everyday, "front_tab", front_tab)
     return front
-
-
-@pytest.fixture
-def folders(tmp_path: Path) -> Iterator[Path]:
-    """A scratch home for one test: see scratch_home. Use folders / "profile" for a Chrome profile."""
-    with scratch_home(tmp_path) as home:
-        yield home

@@ -27,13 +27,10 @@ browser tests drive headless Chrome on pages in [`tests/site/`](tests/site). Run
 
 ## Making a change
 
-- **Read the code you touch first** and reuse what is there; the file table in the README says where things live.
 - **Safety changes need a test.** A change to [`gate.py`](gate.py) or [`inspect.js`](inspect.js) adds a case to
   [`tests/test_gate.py`](tests/test_gate.py) (and a page in `tests/site/` when it needs real DOM) showing what is
   now asked about or refused. Never loosen a rule without saying why in the pull request.
-- **Keep it small.** No new dependency for a few lines, no options nobody asked for, no dead code.
-- **Name constants** instead of bare numbers and strings, and comment only the why the code cannot show.
-- **Never commit keys.** They are read from the environment; keep them in your shell profile.
+- **No new dependency for a few lines**, and never commit an API key.
 
 ## Pull requests
 

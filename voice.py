@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 
 import sounddevice
 from moonshine_voice import MicTranscriber, ModelArch
-from moonshine_voice.transcriber import LineCompleted, LineStarted, TranscriptEvent
+from moonshine_voice.transcriber import LineCompleted, LineStarted, LineTextChanged, TranscriptEvent
 
 from mouth import Mouth, chime
 
@@ -15,6 +15,7 @@ ECHO_TAIL_SECONDS = 0.3
 QUIET_WAIT_SECONDS = 3  # how long a spoken line waits for the user to finish a sentence
 MAX_UTTERANCE_SECONDS = 15
 MICROPHONE_LINGER_SECONDS = 0.5  # back-to-back listening windows keep the microphone open instead of cutting a phrase
+FOLLOW_UP_SECONDS = 8  # how long the microphone stays open for a follow-up after an answer, unless changed
 RESTART_AFTER_LINES = 8  # the recogniser keeps every line's audio and re-reads all of it on each update
 SAMPLE_RATE = 16_000
 MICROPHONE_CHECK_FRAMES = SAMPLE_RATE // 2
@@ -114,6 +115,12 @@ def barges_in(transcript: str, spoken: str, names: tuple[str, ...]) -> bool:
     return wakes_or_stops and not is_echo(transcript, spoken)
 
 
+def triggers_in(spoken: str, names: tuple[str, ...]) -> bool:
+    """True when a line Beacon says has a name or a stop word in it, which its echo could be mistaken for."""
+    words = re.findall(r"[a-z']+", spoken.lower())
+    return any(_is_name(word, names) for word in words) or bool(re.search(STOP_WORD, " ".join(words)))
+
+
 class Heard(str):
     """An utterance; pushed is True when it was spoken with the push-to-talk key held, so it is meant for Beacon."""
 
@@ -136,16 +143,18 @@ class Ears:
         self._keyterms, self._mouth, self._wake = keyterms, mouth, wake
         self._names = tuple(keyterms)
         self.working = False  # set by the conversation while a task runs; only shown in the menu bar
+        self.follow_up = FOLLOW_UP_SECONDS  # 0: no listening after an answer
         self._waiters: list[asyncio.Future[Heard]] = []
         self._expecting = 0  # waiters with a deadline: Beacon expects an answer, so the microphone opens for it
         self._quiet = asyncio.Event()  # cleared while someone is in the middle of a phrase
         self._quiet.set()
         self._voice = asyncio.Lock()  # one spoken line at a time
         self._speech: asyncio.Task | None = None  # the line being spoken, which the push-to-talk key cuts off
-        self._later: set[asyncio.Task] = set()  # lines queued by say_later
+        self._later: set[asyncio.Task] = set()
         self._talking = False
         self._spoken = ""  # the line being spoken, to tell its echo from the user
         self._barged: Heard | None = None  # a barge-in nobody was listening for yet, kept for the next hear
+        self._cut_early = False  # a line still being said cut Beacon off; its whole text is delivered when it ends
         self._unfinished = ""  # a line that stopped mid-clause, waiting for the rest
         self._unfinished_timer: asyncio.TimerHandle | None = None
         self._pushing = False
@@ -186,6 +195,10 @@ class Ears:
         """Listen for the agent's name between commands, or only open the microphone when there is a reason to."""
         self._wake = wake
         self._refresh()
+
+    def set_follow_up(self, seconds: float) -> None:
+        """How long to listen for a follow-up after an answer without the name or the key; 0 turns it off."""
+        self.follow_up = seconds
 
     def push(self, down: bool) -> None:
         """The push-to-talk key. Pressing it cuts off Beacon's speech and opens the microphone; releasing it delivers
@@ -243,6 +256,8 @@ class Ears:
     def _on_event(self, event: TranscriptEvent) -> None:  # transcriber thread, or this loop's during stop()
         if isinstance(event, LineStarted):
             self._loop.call_soon_threadsafe(self._line_started)
+        elif isinstance(event, LineTextChanged) and self._talking:
+            self._loop.call_soon_threadsafe(self._partial, event.line.text.strip())
         elif isinstance(event, LineCompleted):
             self._loop.call_soon_threadsafe(self._deliver, event.line.text.strip(), self._pushing, self._talking)
 
@@ -251,6 +266,14 @@ class Ears:
         if self._unfinished_timer:  # the rest is coming
             self._unfinished_timer.cancel()
             self._unfinished_timer = None
+
+    def _partial(self, text: str) -> None:
+        """The name or a stop cuts Beacon off as soon as it is heard, not once the user has finished the sentence. A
+        transcript in progress is a rough guess, too rough to tell from Beacon's own echo, so while Beacon says the name
+        or a stop word itself, the finished transcript decides instead."""
+        if self._talking and not triggers_in(self._spoken, self._names) and barges_in(text, self._spoken, self._names):
+            self._cut_early = True
+            self.hush()
 
     def _deliver(self, text: str, pushed: bool, talking: bool) -> None:
         if pushed:
@@ -264,6 +287,7 @@ class Ears:
             self._mic.start()
         if talking:
             self._quiet.set()
+            self._cut_early = False
             if barges_in(text, self._spoken, self._names):
                 self.hush()
                 if not self._hand(Heard(text)):
@@ -276,7 +300,9 @@ class Ears:
             self._unfinished_timer = self._loop.call_later(UNFINISHED_PAUSE_SECONDS, self._hand_unfinished)
             return
         self._quiet.set()
-        self._hand(Heard(text))
+        if not self._hand(Heard(text)) and self._cut_early:
+            self._barged = Heard(text)
+        self._cut_early = False
 
     def _hand_unfinished(self) -> None:
         if self._unfinished_timer:
@@ -342,12 +368,15 @@ class Ears:
             finally:
                 speech.cancel()
                 await asyncio.wait({speech})  # lets the speakers or `say` close
-                if self._running:  # the echo still in the recogniser is delivered as heard while talking, so it is filtered
+                # The echo still in the recogniser is delivered as heard while talking, so it is filtered; but after an
+                # early cut-off the line in progress is the user's, and a restart would split it.
+                if self._running and not self._cut_early:
                     self._mic.stop()
                     self._mic.start()
                 self._speech = None
                 self._talking = False
-                self._quiet.set()
+                if not self._cut_early:  # otherwise the user is mid-line, and its end sets the quiet
+                    self._quiet.set()
 
     def say_later(self, text: str) -> None:
         """Speak a line without waiting for it, after anything already being said; hush drops it."""
@@ -356,7 +385,6 @@ class Ears:
         task.add_done_callback(self._later.discard)
 
     def chime(self) -> None:
-        """The cue that Beacon heard its name alone and is listening for the command."""
         task = asyncio.ensure_future(chime())
         self._later.add(task)
         task.add_done_callback(self._later.discard)
