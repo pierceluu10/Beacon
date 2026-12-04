@@ -1,7 +1,18 @@
 // Run with: node --test supabase/functions/beacon/credit.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { callerId, cost, streamedUsage, CREDIT_USD, DAILY_CEILING_USD, isDevice, refusal } from "./credit.ts";
+import {
+  callerId,
+  cost,
+  CREDIT_USD,
+  DAILY_CEILING_USD,
+  DAILY_SPEECH_CEILING_CHARACTERS,
+  isDevice,
+  refusal,
+  SPEECH_CHARACTERS,
+  speechRefusal,
+  streamedUsage,
+} from "./credit.ts";
 
 test("a typical Opus step with a cached prompt and a screenshot costs a few cents", () => {
   const usage = { input_tokens: 1800, cache_read_input_tokens: 9000, cache_creation_input_tokens: 0, output_tokens: 150 };
@@ -24,8 +35,8 @@ test("missing usage fields count as zero", () => {
 });
 
 test("only random (version 4) UUIDs are device ids", () => {
-  assert.ok(isDevice("3f2b8c1e-9a4d-4e6f-8b2a-1c3d5e7f9a0b"));
-  for (const bad of [null, "", "sk-ant-key", "3f2b8c1e-9a4d-1e6f-8b2a-1c3d5e7f9a0b", "3F2B8C1E-9A4D-4E6F-8B2A-1C3D5E7F9A0B"]) {
+  assert.ok(isDevice("00000000-0000-4000-8000-000000000000"));
+  for (const bad of [null, "", "sk-ant-key", "00000000-0000-1000-8000-000000000000", "AAAAAAAA-0000-4000-8000-000000000000"]) {
     assert.equal(isDevice(bad), false, String(bad));
   }
 });
@@ -36,8 +47,16 @@ test("a device is refused once it reaches its credit, and everyone once the day'
   assert.equal(refusal(0, DAILY_CEILING_USD)?.status, 503);
 });
 
+test("speech is refused once a line would take a device past its share, or everyone past the day's ceiling", () => {
+  assert.equal(speechRefusal(SPEECH_CHARACTERS - 100, 0, 100), null);
+  assert.equal(speechRefusal(SPEECH_CHARACTERS - 100, 0, 101)?.status, 402);
+  assert.equal(speechRefusal(0, DAILY_SPEECH_CEILING_CHARACTERS - 100, 100), null);
+  assert.equal(speechRefusal(0, DAILY_SPEECH_CEILING_CHARACTERS - 100, 101)?.status, 503);
+  console.log(speechRefusal(SPEECH_CHARACTERS, DAILY_SPEECH_CEILING_CHARACTERS, 1));
+});
+
 test("the device id is read from x-api-key or, as the Anthropic SDK sends it, a Bearer token", () => {
-  const id = "3f2b8c1e-9a4d-4e6f-8b2a-1c3d5e7f9a0b";
+  const id = "00000000-0000-4000-8000-000000000000";
   assert.equal(callerId(new Headers({ "x-api-key": id })), id);
   assert.equal(callerId(new Headers({ authorization: `Bearer ${id}` })), id);
   assert.equal(callerId(new Headers({ authorization: `Basic ${id}` })), null);
