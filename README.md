@@ -1,30 +1,37 @@
 <p align="center">
-  <img src="logo.png" width="96" alt="Beacon logo: a white pointer cut out of an amber light on a dark tile">
+  <img src="logo.png" width="96" alt="Beacon logo: a woodcut of a block throwing a beam of light straight up, in black ink on cream paper">
 </p>
 <h1 align="center"><code>beacon</code></h1>
-<p align="center"><b>Talk to your Mac. Watch it do the work.</b></p>
+<p align="center"><b>Say it. Keep working. Beacon handles it in the background.</b></p>
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20silicon-lightgrey" alt="macOS on Apple silicon">
   <img src="https://img.shields.io/badge/python-3.12-blue" alt="Python 3.12">
 </p>
 
-Beacon is a voice computer-use agent for macOS. Hold a key or say "Hey Beacon", say what you want, and it works
-on your screen with the real mouse and keyboard, in any app. Talk to it while it works: ask what it sees, change
-the plan, or tell it to stop.
+Beacon is a voice agent for macOS that you hand work to. Hold a key or say "Hey Beacon" and say what you want.
+Say "in the background" and it works in a browser of its own, out of sight, while you carry on. It tells you the
+result when you're free, and if it has a question, it waits until you are. Anything else it does in front of you,
+on your screen, in any app, with the real mouse and keyboard.
 
 ```
-Beacon: "Hey Sam, what are we doing today?"
-You:    (holding ⌥Space) "Find a quiet café near me that's open late and add it to my calendar for Friday."
-Beacon: "Looking that up in Maps."
-You:    (holding ⌥Space) "What are you seeing right now?"
-Beacon: "Three cafés on the map; the closest is open till eleven."
-You:    (holding ⌥Space) "Actually make it Saturday."
-Beacon: "Got it, Saturday."
+You:    (holding ⌥Space) "In the background, find a quiet café near the office that's open late."
+Beacon: "Started that in the background."
+You:    (holding ⌥Space) "Text Maya I'm running ten minutes late."
+Beacon: "Text Maya: I'm running ten minutes late. Send it?"
+You:    "Yes."
+Beacon: "Sent."
+Beacon: "Late café: Analog on Fifth is open till eleven, eight minutes' walk."
 ```
+
+No VMs, no cloud desktops, no setup: the background is a headless Chrome on your own Mac, signed in where you
+signed in.
 
 ## Features
 
+- **Background work**: "in the background, …" runs in a browser of its own while you keep going, one task after
+  another. Results and questions wait until you're free, so it never talks over you. Ask "what's running?" or say
+  "cancel the background work".
 - **Any app, real input**: screenshots plus the real mouse and keyboard, or a Chrome window it drives directly.
 - **Your apps directly**: Calendar, Reminders, Notes, Music or Spotify, Messages, Mail and volume in a second or
   less, no clicking. Texts and emails are read back for a spoken yes before they go.
@@ -69,6 +76,23 @@ only after a restart), and start Beacon again. Then **hold ⌥Space** (default k
 After an answer you have 8 seconds to follow up without either; **Listen after answering** in Settings turns
 this off or sets the length (3 to 30 seconds). Mid-task you can **ask** ("what are you
 seeing?"), **redirect** ("make it Saturday") or **stop** ("stop", "never mind").
+
+### Background work
+
+Say "in the background" with a request, or mid-task ("also, in the background,
+look up…"), and it is queued. Tasks run one at a time in a headless Chrome with the app tools (calendar, reminders,
+messages and so on). They can't see your screen or your files.
+
+- **Reports** are spoken as "title: result" once you're free: not while you're talking, while a task in front runs,
+  or during the follow-up window after an answer.
+- **Questions** wait the same way, and the same spoken yes guards anything irreversible. If you answer with a new
+  command instead ("Hey Beacon, open Spotify"), that runs first and the question comes back afterwards. Answering
+  "stop" stops that background task.
+- **Ask** "what's running in the background?" for what is running, what is queued and the recent results. Say
+  "cancel the background work" to stop it all and drop the queue.
+- **Logins**: background work uses the **Separate Chrome window** profile (`~/.beacon/chrome-profile`), so sites you
+  signed into there work. In that mode the window itself has the profile, so background work uses
+  `~/.beacon/background-profile` instead.
 
 ### The menu bar
 
@@ -143,6 +167,7 @@ trusting the model:
 | `voice.py` | Moonshine speech-to-text on the microphone, push-to-talk, and wake / yes / no / stop parsing. |
 | `mouth.py` | Speech out: the ElevenLabs voice through Beacon's server, or macOS `say` if that fails. |
 | `side.py` | The fast model behind the greeting and the quick replies mid-task. |
+| `background.py` | The background queue: one task at a time in a headless browser, with reports and questions held until the user is free. |
 | `memory.py` | Turns your notes and memory files into the first message of a conversation. |
 | `apps.py` | Calendar, Reminders, Notes, Music, Messages, Mail, volume and (in Whole Mac) files, without the screen; texts and emails wait for a spoken yes. |
 | `timing.py` | Records how long each step of a command takes to `~/.beacon/trace.jsonl`; `uv run python timing.py` sums it up. |

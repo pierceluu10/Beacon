@@ -11,8 +11,8 @@ from anthropic import DEFAULT_TIMEOUT, Timeout
 from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt
 
 import apps
-from agent import (ASK_TOOL, CACHED, OUTPUT, INTERRUPTED, KEPT_BLOCK_TYPES, MAX_TOKENS, NO_ANSWER, NOW, OUT_OF_STEPS,
-                   REQUEST_TIMEOUT_SECONDS, WARMUP, Ask, Confirm, Conversation, Narrate)
+from agent import (ASK_TOOL, BACKGROUND_TOOL, CACHED, OUTPUT, INTERRUPTED, KEPT_BLOCK_TYPES, MAX_TOKENS, NO_ANSWER, NOW, OUT_OF_STEPS,
+                   REQUEST_TIMEOUT_SECONDS, WARMUP, Ask, Confirm, Conversation, Narrate, Offload)
 from credit import claude
 from memory import Memory
 from timing import span
@@ -205,8 +205,9 @@ class MacAgent(Conversation):
     """One conversation that operates the whole Mac. Same surface as agent.Agent, so the voice loop does not care which."""
 
     def __init__(self, model: str, memory: Memory, system: list[dict], confirm: Confirm, ask: Ask,
-                 narrate: Narrate) -> None:
-        super().__init__(memory, narrate)
+                 narrate: Narrate, *, offload: Offload | None = None) -> None:
+        super().__init__(memory, narrate, offload)
+        self._tools = TOOLS + self._extra_tools
         self._model, self._confirm, self._ask = model, confirm, ask
         self._system = system
         self._anthropic = claude(timeout=Timeout(REQUEST_TIMEOUT_SECONDS, connect=DEFAULT_TIMEOUT.connect))
@@ -221,7 +222,7 @@ class MacAgent(Conversation):
         await self._anthropic.close()
 
     async def warm_up(self) -> None:
-        await self._anthropic.messages.create(model=self._model, max_tokens=0, system=self._system, tools=TOOLS,
+        await self._anthropic.messages.create(model=self._model, max_tokens=0, system=self._system, tools=self._tools,
                                               output_config=OUTPUT,
                                               messages=[{"role": "user", "content": WARMUP}])
 
@@ -246,7 +247,7 @@ class MacAgent(Conversation):
             self._messages.append(self._opening(command, [{"type": "text", "text": asked}, screen]))
             for _ in range(MAX_STEPS):
                 reply = await self._step(self._anthropic.messages.create(
-                    model=self._model, max_tokens=MAX_TOKENS, system=self._system, tools=TOOLS, output_config=OUTPUT,
+                    model=self._model, max_tokens=MAX_TOKENS, system=self._system, tools=self._tools, output_config=OUTPUT,
                     messages=self._messages, cache_control=CACHED))
                 if reply is None:
                     continue
@@ -280,6 +281,8 @@ class MacAgent(Conversation):
             if call.name == ASK_TOOL["name"]:
                 answer = await self._ask(str(call.input.get("question", "")))
                 result["content"] = f"The user said: {answer}" if answer else NO_ANSWER
+            elif call.name == BACKGROUND_TOOL["name"] and self._offload:
+                result["content"] = await self._offload(call.input)
             elif call.name in apps.APPS or call.name == apps.FILES:
                 with span("app", tool=call.name):
                     result["content"] = await apps.use(call.name, call.input, self._confirm)

@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
+import background
+from background import Background
 import conftest
 import fake_microphone
 import main
@@ -705,6 +707,8 @@ def test_stop_as_the_answer_cancels_the_whole_task(ears, run, user_replies, clip
 class StubAgent:
     """Answers every command at once with RESULT; nothing is playing, so the follow-up window opens."""
 
+    jobs: Background | None = None  # the background queue, when a test runs one
+
     def __init__(self) -> None:
         self.commands: list[str] = []
 
@@ -765,3 +769,93 @@ def test_after_an_answer_a_plain_reply_is_heard_only_while_listening_after_answe
         ears.set_follow_up(main.FOLLOW_UP_SECONDS)
     print(agent.commands, spoken)
     assert (len(agent.commands) > 1) == bool(follow_up), f"with follow_up={follow_up} the agent ran {agent.commands}"
+
+
+
+class BackgroundAgent:
+    """The browser a background task gets: asks QUESTION through the real voice path and reports the answer."""
+
+    def __init__(self, confirm, ask) -> None:
+        self._confirm = confirm
+
+    async def __aenter__(self) -> "BackgroundAgent":
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        pass
+
+    async def run(self, task: str) -> str:
+        return "booked" if await self._confirm(QUESTION) else "not booked"
+
+
+ASKED = background.ASKED.format(title="Flights", question=QUESTION)
+BOOKED = background.REPORT.format(title="Flights", answer="booked")
+
+
+def run_with_background(run, ears, agent, monkeypatch, until, user_says=None, command: str | None = None) -> None:
+    """converse and the background worker together, as main runs them, until `until()` holds. With a command clip the
+    user says it first; without one the background task starts at once."""
+    monkeypatch.setattr(main, "build_background_agent",
+                        lambda config, mode, memory, confirm, ask: BackgroundAgent(confirm, ask))
+    jobs = agent.jobs = main.build_background(CONFIG, main.MAC, ears, SimpleNamespace())
+
+    async def scenario() -> None:
+        together = asyncio.ensure_future(main.alongside(
+            main.converse(ears, agent, SimpleNamespace(), SimpleNamespace(stamp=tuple), CONFIG), jobs.run()))
+        try:
+            if command:
+                user_says(command)
+            else:
+                jobs.start("Flights", "book the flight")
+            while not until():
+                await asyncio.sleep(JUST_AFTER_SECONDS)
+        finally:
+            together.cancel()
+            await asyncio.wait({together})
+
+    run(asyncio.wait_for(scenario(), 3 * HEAR_SECONDS))
+
+
+@pytest.fixture
+def no_follow_up(ears):
+    ears.set_follow_up(0)
+    yield
+    ears.set_follow_up(main.FOLLOW_UP_SECONDS)
+
+
+def test_a_background_question_is_answered_by_voice_while_idle(ears, run, user_replies, monkeypatch):
+    spoken = user_replies({ASKED: "yes"})
+    run_with_background(run, ears, StubAgent(), monkeypatch, lambda: BOOKED in spoken)
+    assert spoken == [ASKED, BOOKED], spoken
+
+
+def test_a_command_spoken_instead_of_an_answer_runs_first_then_the_question_comes_back(
+        ears, run, user_says, monkeypatch, no_follow_up):
+    replies, spoken, agent = iter(["wakecmd", "yes"]), [], StubAgent()
+
+    def answer(text: str) -> None:
+        spoken.append(text)
+        if text == ASKED:
+            asyncio.get_running_loop().call_later(REPLY_DELAY_SECONDS, user_says, next(replies))
+
+    monkeypatch.setattr(MOUTH, "on_line", answer)
+    run_with_background(run, ears, agent, monkeypatch, lambda: BOOKED in spoken)
+    assert len(agent.commands) == 1 and "youtube" in agent.commands[0].lower(), agent.commands
+    assert spoken == [ASKED, RESULT, ASKED, BOOKED], spoken
+
+
+class OffloadingAgent(StubAgent):
+    """Hands a task to the background as it starts, then keeps working a while, so the background is ready first."""
+
+    async def run(self, command: str) -> str:
+        self.commands.append(command)
+        self.jobs.start("Flights", "book the flight")
+        await asyncio.sleep(SILENCE_SECONDS)
+        return RESULT
+
+
+def test_a_background_question_never_talks_over_the_task_in_front(ears, run, user_says, user_replies, monkeypatch,
+                                                                   no_follow_up):
+    spoken, agent = user_replies({ASKED: "yes"}), OffloadingAgent()
+    run_with_background(run, ears, agent, monkeypatch, lambda: BOOKED in spoken, user_says, "wakecmd")
+    assert spoken == [RESULT, ASKED, BOOKED], spoken

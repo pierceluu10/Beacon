@@ -4,7 +4,7 @@ import itertools
 import sys
 import time
 import tomllib
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, fields
 from functools import partial
 from pathlib import Path
@@ -16,7 +16,8 @@ from mcp import MCPError
 
 import credit
 import timing
-from agent import CACHED, Agent, BrowserClosedError, BrowserLostError, BrowserStartError
+from agent import CACHED, Agent, Ask, BrowserClosedError, BrowserLostError, BrowserStartError, Confirm, Offload
+from background import BACKGROUND_NOTE, Background, CommandFirst
 from mac import MacAgent, MacPermissionError, request_permissions
 from memory import Memory
 from mouth import SPEAKING_STYLE, Mouth
@@ -28,6 +29,7 @@ CONFIG_PATH = HOME / "config.toml"
 MEMORY_NOTES = HOME / "memory.md"
 MEMORY_FOLDER = HOME / "memory"  # also the only folder the browser modes may upload from
 PROFILE_DIR = HOME / "chrome-profile"
+BACKGROUND_PROFILE_DIR = HOME / "background-profile"  # for background work while the separate window has the profile
 MODEL = "claude-haiku-5-5"
 QUICK_MODEL = "claude-haiku-5-5"  # the greeting and replies while a task runs
 STT_MODEL = "MEDIUM_STREAMING"
@@ -131,26 +133,41 @@ def addressed(heard: Heard, names: tuple[str, ...]) -> str | None:
     return str(heard) if command is None and heard.pushed else command
 
 
-async def answer_to(ears: Ears, question: str, seconds: float, names: tuple[str, ...]) -> str | None:
+def new_command(answer: Heard, names: tuple[str, ...], yes_no: bool) -> bool:
+    """Whether the answer to a background question is a new command for Beacon instead: said with its name, or with the
+    key held when the question wanted a yes or a no, and neither a yes nor a no."""
+    command = wake_command(answer, names)
+    if command is None:
+        return yes_no and answer.pushed and parse_yes_no(answer) is None
+    return parse_yes_no(command) is None  # the name alone too: a wake, with the command to follow
+
+
+async def answer_to(ears: Ears, question: str, seconds: float, names: tuple[str, ...], yielding: bool = False,
+                    yes_no: bool = False) -> str | None:
+    """The spoken answer to question. When yielding (a background question) a new command is passed on to the
+    conversation instead, and CommandFirst raised so the question is asked again later."""
     await ears.say(question)
     answer = await ears.hear(seconds)
     if answer and is_stop(answer, names):
         raise asyncio.CancelledError  # "stop" as an answer ends the whole task, not just this step
+    if answer and yielding and new_command(answer, names, yes_no):
+        ears.pass_on(answer)
+        raise CommandFirst
     return answer
 
 
-async def confirm(ears: Ears, question: str, names: tuple[str, ...]) -> bool:
+async def confirm(ears: Ears, question: str, names: tuple[str, ...], yielding: bool = False) -> bool:
     """Ask out loud and return True only on a clear spoken yes; silence and no both mean no."""
     for attempt in range(CONFIRM_ATTEMPTS):
-        answer = await answer_to(ears, CONFIRM_RETRY if attempt else question, CONFIRM_SECONDS, names)
-        verdict = parse_yes_no(answer) if answer else False
+        answer = await answer_to(ears, CONFIRM_RETRY if attempt else question, CONFIRM_SECONDS, names, yielding, True)
+        verdict = parse_yes_no(wake_command(answer, names) or answer) if answer else False  # "Beacon, yes" is a yes
         if verdict is not None:
             return verdict
     return False
 
 
-async def ask(ears: Ears, question: str, names: tuple[str, ...]) -> str | None:
-    return await hear_whole(ears, await answer_to(ears, question, ASK_SECONDS, names))
+async def ask(ears: Ears, question: str, names: tuple[str, ...], yielding: bool = False) -> str | None:
+    return await hear_whole(ears, await answer_to(ears, question, ASK_SECONDS, names, yielding))
 
 
 async def command_after_name(ears: Ears) -> str | None:
@@ -248,27 +265,29 @@ async def converse(ears: Ears, agent: Agent | MacAgent, side: Side, memory: Memo
         command = addressed(heard, names)
         if command is None:
             continue
-        if not heard.pushed:  # a held key already brings the whole utterance
-            command = await hear_whole(ears, command)
-        while command is not None and not is_dismissal(command, names):
-            if not command:
-                command = await command_after_name(ears)
-                continue
-            if clock() - last_command > FORGET_AFTER_SECONDS or memory.stamp() != remembered:
-                agent.forget()  # a new conversation, which reads the memory afresh
-                remembered = memory.stamp()
-            answer, late = await carry_out(agent, ears, side, command, names)
-            await ears.say(answer)
-            last_command = clock()
-            if late:  # said as the task was finishing: carried out next, as if said just after
-                command = late
-                continue
-            if not ears.follow_up or await agent.media_playing():  # a playing video would be heard as follow-ups
-                break
-            follow_up = await ears.hear(ears.follow_up)
-            command = addressed(follow_up, names) if follow_up and follow_up.pushed else await hear_whole(ears, follow_up)
-            if command and wake_command(command, names) == "":
-                command = ""  # the name alone in the follow-up window is a wake, not a command
+        async with ears.floor:  # background work speaks and asks only between conversations
+            if not heard.pushed:  # a held key already brings the whole utterance
+                command = await hear_whole(ears, command)
+            while command is not None and not is_dismissal(command, names):
+                if not command:
+                    command = await command_after_name(ears)
+                    continue
+                if clock() - last_command > FORGET_AFTER_SECONDS or memory.stamp() != remembered:
+                    agent.forget()  # a new conversation, which reads the memory afresh
+                    remembered = memory.stamp()
+                answer, late = await carry_out(agent, ears, side, command, names)
+                await ears.say(answer)
+                last_command = clock()
+                if late:  # said as the task was finishing: carried out next, as if said just after
+                    command = late
+                    continue
+                if not ears.follow_up or await agent.media_playing():  # a playing video would be heard as follow-ups
+                    break
+                follow_up = await ears.hear(ears.follow_up)
+                command = (addressed(follow_up, names) if follow_up and follow_up.pushed
+                           else await hear_whole(ears, follow_up))
+                if command and wake_command(command, names) == "":
+                    command = ""  # the name alone in the follow-up window is a wake, not a command
 
 
 def system_prompt(name: str, agent_name: str, memory_folder: Path) -> list[dict]:
@@ -280,16 +299,45 @@ def system_prompt(name: str, agent_name: str, memory_folder: Path) -> list[dict]
 
 
 def build_agent(config: Config, mode: str, ears: Ears, memory: Memory, headless: bool = False,
-                profile_dir: Path = PROFILE_DIR) -> Agent | MacAgent:
+                profile_dir: Path = PROFILE_DIR, offload: Offload | None = None) -> Agent | MacAgent:
     profile_dir.mkdir(parents=True, exist_ok=True)
     memory.folder.mkdir(parents=True, exist_ok=True)
     system = system_prompt("mac" if mode == MAC else "browser", config.agent_name, memory.folder)
     asking = partial(ask, ears, names=config.names)
     if mode == MAC:
-        return MacAgent(MODEL, memory, system, partial(confirm, ears, names=config.names), asking, ears.say_later)
+        return MacAgent(MODEL, memory, system, partial(confirm, ears, names=config.names), asking, ears.say_later,
+                        offload=offload)
     return Agent(MODEL, profile_dir, memory, system, frozenset(config.blocked_hosts) | ALWAYS_BLOCKED_HOSTS,
                  partial(confirm, ears, names=config.names), asking, ears.say_later, headless,
-                 config.extension_token if mode == CHROME else "")
+                 config.extension_token if mode == CHROME else "", offload=offload)
+
+
+def build_background_agent(config: Config, mode: str, memory: Memory, confirm: Confirm, ask: Ask) -> Agent:
+    """A browser nobody sees, for one background task. It shares the separate window's profile and logins unless that
+    window is open in front."""
+    profile_dir = BACKGROUND_PROFILE_DIR if mode == WINDOW else PROFILE_DIR
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    system = [*system_prompt("browser", config.agent_name, memory.folder), {"type": "text", "text": BACKGROUND_NOTE}]
+    return Agent(MODEL, profile_dir, memory, system, frozenset(config.blocked_hosts) | ALWAYS_BLOCKED_HOSTS,
+                 confirm, ask, lambda line: None, headless=True)
+
+
+def build_background(config: Config, mode: str, ears: Ears, memory: Memory) -> Background:
+    return Background(partial(build_background_agent, config, mode, memory), ears.floor, ears.say,
+                      partial(confirm, ears, names=config.names, yielding=True),
+                      partial(ask, ears, names=config.names, yielding=True), spoken_error, tuple(SPOKEN_ERRORS))
+
+
+async def alongside(conversation: Awaitable[None], worker: Awaitable[None]) -> None:
+    """Run both until either fails (neither ends otherwise), then stop the other."""
+    tasks = {asyncio.ensure_future(conversation), asyncio.ensure_future(worker)}
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        done.pop().result()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.wait(tasks)  # the background browser closes before Beacon does
 
 
 async def main(started: Callable[[Ears], None] = lambda ears: None, mode: str = MAC, wake: bool = True) -> None:
@@ -301,18 +349,20 @@ async def main(started: Callable[[Ears], None] = lambda ears: None, mode: str = 
     async with Mouth() as mouth:
         preparing = asyncio.create_task(mouth.prepare([*ACKNOWLEDGEMENTS, STOPPED, CONFIRM_RETRY]))
         try:
-            async with (Ears(STT_MODEL, list(config.names), mouth, wake) as ears,
-                        build_agent(config, mode, ears, memory) as agent, Side(QUICK_MODEL, config.agent_name) as side):
-                started(ears)
-                try:
-                    greeting, _ = await asyncio.gather(side.greet(memory.notes()), agent.warm_up())
-                except anthropic.APIStatusError as error:
-                    if not credit.out_of_credit(error):
-                        raise
-                    await ears.say(await offer_more_credit(ears, config.names))
-                    return
-                await ears.say(greeting)
-                await converse(ears, agent, side, memory, config)
+            async with Ears(STT_MODEL, list(config.names), mouth, wake) as ears:
+                background = build_background(config, mode, ears, memory)
+                async with (build_agent(config, mode, ears, memory, offload=background.use) as agent,
+                            Side(QUICK_MODEL, config.agent_name) as side):
+                    started(ears)
+                    try:
+                        greeting, _ = await asyncio.gather(side.greet(memory.notes()), agent.warm_up())
+                    except anthropic.APIStatusError as error:
+                        if not credit.out_of_credit(error):
+                            raise
+                        await ears.say(await offer_more_credit(ears, config.names))
+                        return
+                    await ears.say(greeting)
+                    await alongside(converse(ears, agent, side, memory, config), background.run())
         except tuple(SPOKEN_ERRORS) as error:  # startup failures and a browser lost between commands; carry_out speaks the rest
             await mouth.speak(spoken_error(error))
             raise SystemExit(repr(error)) from error  # a string code is printed to the terminal and exits with status 1
