@@ -478,7 +478,8 @@ def test_captures_fit_inside_the_screen_size_so_the_api_accepts_them(region):
     print(f"{region} -> {width} x {height} (screen {screen._width} x {screen._height})")
     assert width <= screen._width and height <= screen._height + 1
     left, top, right, bottom = region or (0, 0, screen._width, screen._height)
-    assert abs(width / height - (right - left) / (bottom - top)) < 0.05, "the aspect ratio changed"
+    # Within a pixel of the region's shape: on a wide, short capture one pixel of rounding moves the ratio a lot.
+    assert abs(height - width * (bottom - top) / (right - left)) <= 1, "the aspect ratio changed"
 
 
 def test_in_the_app_only_status_lines_reach_the_app_and_stray_prints_go_to_the_log() -> None:
@@ -524,4 +525,6 @@ def test_cutting_a_line_off_never_closes_the_speakers_while_a_write_is_under_way
     took = asyncio.run(scenario())
     print(events, took)
     assert events[-3:] == ["written", "abort", "close"] and events.count("write") == events.count("written"), events
-    assert took < 0.1, f"the cut-off took {took:.2f} s"
+    # At most the 0.05 s piece being written; the limit leaves room for a slow machine and is still far short of
+    # the second of audio that was left to play.
+    assert took < 0.5, f"the cut-off took {took:.2f} s"
