@@ -1,8 +1,20 @@
 <p align="center">
   <img src="logo.png" width="200" alt="Beacon logo: a woodcut of a block throwing a beam of light straight up, in black ink on cream paper">
 </p>
-
-# Beacon
+<h1 align="center"><code>beacon</code></h1>
+<p align="center">A voice agent for your Mac. Tell it what to do and keep working.</p>
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black?style=flat-square" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/macOS-Apple%20silicon-black?style=flat-square&logo=apple" alt="macOS on Apple silicon">
+  <img src="https://img.shields.io/badge/python-3.12-black?style=flat-square&logo=python&logoColor=white" alt="Python 3.12">
+</p>
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#security">Security</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
 Beacon is a voice agent for macOS. Hold a key or say "Hey Beacon", tell it what you want, and it does it on your
 Mac with the real mouse and keyboard. If you say "in the background", it does the job in a hidden browser instead,
