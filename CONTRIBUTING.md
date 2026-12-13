@@ -72,6 +72,5 @@ BEACON_LIVE=1 uv run pytest -s tests/test_live.py
 
 ## Reporting bugs and security issues
 
-Open an issue with what you said, what Beacon did, and the terminal output. For a way to make Beacon act without
-the spoken yes it should ask for, or to leak a secret, please open a private
-[security advisory](https://github.com/pierceluu10/Beacon/security/advisories/new) instead of a public issue.
+Open an issue with what you said, what Beacon did, and the terminal output. Security problems are reported
+privately instead: see [SECURITY.md](SECURITY.md).

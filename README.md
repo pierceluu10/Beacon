@@ -170,7 +170,7 @@ text or email.
   in `~/.beacon/device`. It allows only Beacon's two models and one voice, and it stops each Mac at $1 of Claude and
   30,000 characters of speech.
 
-To report a security problem, see [CONTRIBUTING.md](CONTRIBUTING.md#reporting-bugs-and-security-issues).
+To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
