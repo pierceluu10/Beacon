@@ -134,7 +134,7 @@ async function speech(request: Request, caller: Device, today: Today, voice: str
 }
 
 // One request per device, once its credit is spent. The owner reviews them in the devices table and grants another dollar
-// with: update devices set spent_usd = 0, speech_characters = 0, credit_requested_at = null where id = '...';
+// with: select grant_credit('...');
 async function creditRequest(caller: Device): Promise<Response> {
   if (Number(caller.spent_usd) < CREDIT_USD) return failure(400, "invalid_request_error", "This Mac still has credit.");
   if (caller.credit_requested_at) return failure(409, "already_requested", "More credit was already requested.");
