@@ -1,0 +1,24 @@
+# On every push to main and every pull request: the Python tests, the server's tests, and a build of Beacon.app, so a
+# broken build is found before a release tag is pushed.
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  tests:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24  # runs the server's .ts tests directly, and npx for the browser tests
+      - run: uv run pytest
+      - run: node --test supabase/functions/beacon/*.test.ts
+  app:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: scripts/build-app.sh
