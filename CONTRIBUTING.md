@@ -32,6 +32,29 @@ sites with your own key (a few cents, a few minutes). Run it when you change bac
 BEACON_LIVE=1 uv run pytest -s tests/test_live.py
 ```
 
+## Where things are
+
+| File | Job |
+|---|---|
+| `main.py` | Configuration and the conversation loop, including listening while a task runs. |
+| `credit.py` | The free credit: this Mac's id, Claude through Beacon's server, and the request for more. |
+| `supabase/functions/beacon` | Beacon's server: holds the keys, caps each Mac's Claude spend and speech, records requests for more credit. |
+| `voice.py` | Moonshine speech-to-text on the microphone, push-to-talk, and wake / yes / no / stop parsing. |
+| `mouth.py` | Speech out: the ElevenLabs voice through Beacon's server, or macOS `say` if that fails. |
+| `side.py` | The fast model behind the greeting and the quick replies mid-task. |
+| `background.py` | The background queue: one task at a time in a headless browser, with reports and questions held until the user is free. |
+| `memory.py` | Turns your notes and memory files into the first message of a conversation. |
+| `apps.py` | Calendar, Reminders, Notes, Music, Messages, Mail, volume and (in Whole Mac) files, without the screen; texts and emails wait for a spoken yes. |
+| `timing.py` | Records how long each step of a command takes to `~/.beacon/trace.jsonl`; `uv run python timing.py` sums it up. |
+| `agent.py` | Claude driving Chrome through the Playwright MCP server. |
+| `gate.py` | The rules for what needs a spoken yes and what is refused. |
+| `inspect.js` | Runs in the page to describe the element a click or key press would hit, so the gate judges the real DOM, not the model's description. |
+| `everyday.py` | Reads the address and title of the front tab of your everyday Chrome when that Chrome is the app in front. |
+| `front_tab.js` | The macOS script `everyday.py` runs. It addresses the Chrome in front by process id, because every Chrome answers to the same name. |
+| `menubar.py`, `app/`, `mark.png` | The menu bar item, onboarding, Settings, the key recorder and the Memory window: native Swift, compiled on first run from a clone (needs `xcode-select --install`), or Beacon.app's own executable. |
+| `mac.py` | The whole-Mac mode: screenshots, mouse and keyboard through Anthropic's computer toolset. |
+| `prompt.txt`, `mac_prompt.txt` | Short public prompts, for local testing with your own `ANTHROPIC_API_KEY`. On Beacon's free credit the server uses Beacon's own prompts instead. |
+
 ## Making a change
 
 - **Safety changes need a test.** A change to [`gate.py`](gate.py) or [`inspect.js`](inspect.js) adds a case to
